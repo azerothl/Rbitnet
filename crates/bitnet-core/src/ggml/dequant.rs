@@ -470,7 +470,7 @@ pub(crate) fn q8_0_block_dequant(block: &[u8], y_out: &mut [f32]) -> Result<()> 
 }
 
 #[inline]
-fn get_scale_min_k4(j: usize, q: &[u8]) -> (u8, u8) {
+pub(super) fn get_scale_min_k4(j: usize, q: &[u8]) -> (u8, u8) {
     debug_assert!(q.len() >= 8);
     if j < 4 {
         (q[j] & 63, q[j + 4] & 63)

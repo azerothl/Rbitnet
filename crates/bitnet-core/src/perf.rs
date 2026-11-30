@@ -10,6 +10,8 @@ pub struct PerfSnapshot {
     pub quant_matvec_rows: u64,
     pub quant_matvec_cols: u64,
     pub quant_matvec_ns: u64,
+    pub q4k_pool_ns: u64,
+    pub q4k_pool_outside_work_ns: u64,
     pub gpu_upload_bytes: u64,
     pub gpu_download_bytes: u64,
     pub gpu_gemv_calls: u64,
@@ -75,6 +77,8 @@ struct PerfCounters {
     quant_matvec_rows: AtomicU64,
     quant_matvec_cols: AtomicU64,
     quant_matvec_ns: AtomicU64,
+    q4k_pool_ns: AtomicU64,
+    q4k_pool_outside_work_ns: AtomicU64,
     gpu_upload_bytes: AtomicU64,
     gpu_download_bytes: AtomicU64,
     gpu_gemv_calls: AtomicU64,
@@ -245,6 +249,12 @@ pub(crate) fn record_gpu_verification(tokens: usize, gemm_calls: u64) {
     p.gpu_quant_gemm_calls
         .fetch_add(gemm_calls, Ordering::Relaxed);
 }
+pub(crate) fn record_q4k_pool(total_ns: u64, outside_work_ns: u64) {
+    let p = perf();
+    p.q4k_pool_ns.fetch_add(total_ns, Ordering::Relaxed);
+    p.q4k_pool_outside_work_ns.fetch_add(outside_work_ns, Ordering::Relaxed);
+}
+
 pub(crate) fn record_speculative_cost(draft_ns: u64, verify_ns: u64, rollback: bool) {
     let p = perf();
     p.speculative_draft_ns
@@ -414,6 +424,8 @@ pub fn snapshot() -> PerfSnapshot {
         quant_matvec_rows: p.quant_matvec_rows.load(Ordering::Relaxed),
         quant_matvec_cols: p.quant_matvec_cols.load(Ordering::Relaxed),
         quant_matvec_ns: p.quant_matvec_ns.load(Ordering::Relaxed),
+        q4k_pool_ns: p.q4k_pool_ns.load(Ordering::Relaxed),
+        q4k_pool_outside_work_ns: p.q4k_pool_outside_work_ns.load(Ordering::Relaxed),
         gpu_upload_bytes: p.gpu_upload_bytes.load(Ordering::Relaxed),
         gpu_download_bytes: p.gpu_download_bytes.load(Ordering::Relaxed),
         gpu_gemv_calls: p.gpu_gemv_calls.load(Ordering::Relaxed),
@@ -660,6 +672,16 @@ pub fn prometheus_text() -> String {
         "rbitnet_core_quant_matvec_ns_total",
         "Wall time spent in quantized matrix-vector kernels, nanoseconds",
         snap.quant_matvec_ns
+    );
+    counter!(
+        "rbitnet_core_q4k_pool_ns_total",
+        "Wall time inside the original parallel CPU Q4_K GEMV pool, with profiling enabled",
+        snap.q4k_pool_ns
+    );
+    counter!(
+        "rbitnet_core_q4k_pool_outside_work_ns_total",
+        "Pool time before the first Q4_K work band starts and after the last finishes",
+        snap.q4k_pool_outside_work_ns
     );
     counter!(
         "rbitnet_core_gpu_upload_bytes_total",
