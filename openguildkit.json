@@ -1,0 +1,7 @@
+{
+  "schemaVersion": 1,
+  "owner": "@azerothl",
+  "policyPath": "examples/export-expiry/policy/packs/export-link-expiry.json",
+  "targetPath": "export.json",
+  "ruleId": "export-link-expiry"
+}

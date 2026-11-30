@@ -1,0 +1,49 @@
+name: OpenGuildKit observation pilot 259
+on:
+  pull_request:
+    branches: [codex/ogk-259-observation]
+    types: [opened, synchronize, reopened]
+permissions:
+  contents: read
+jobs:
+  observe:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'codex/ogk-259-export'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      TARGET_SHA: ${{ github.event.pull_request.head.sha }}
+      PROFILE_SHA: ${{ github.event.pull_request.base.sha }}
+      POLICY_SHA: 47d07968628bf9004ed2d8c2cd6e656bbfb4c1bd
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: target
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: Sandbox-podcast/OpenGuildKit
+          ref: 47d07968628bf9004ed2d8c2cd6e656bbfb4c1bd
+          path: policy
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: '22'
+      - name: Verify the release archive and evaluate the proposed commit
+        shell: bash
+        run: |
+          git -C target fetch --no-tags --depth=1 origin "$PROFILE_SHA"
+          kit="$RUNNER_TEMP/ogk-259-kit"
+          mkdir -p "$kit"
+          curl --proto '=https' --tlsv1.2 -fsSL -o "$kit/openguildkit-0.18.0.tgz" https://github.com/Sandbox-podcast/OpenGuildKit/releases/download/v0.18.0/openguildkit-0.18.0.tgz
+          printf '%s  %s\n' c658547bb7ffb1cd61e6e4b1f83dd1b4f1b6297cf384184ac2a2caab02fa0456 "$kit/openguildkit-0.18.0.tgz" | sha256sum --strict -c -
+          tar -xf "$kit/openguildkit-0.18.0.tgz" -C "$kit"
+          test "$(node "$kit/package/bin/openguildkit.mjs" --version)" = 0.18.0
+          node "$kit/package/bin/openguildkit.mjs" check --policy-repo policy --policy-commit "$POLICY_SHA" --target-repo target --profile-commit "$PROFILE_SHA" --commit "$TARGET_SHA" --output observation
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: ogk-259-observation
+          path: observation/
+          retention-days: 7
+          if-no-files-found: warn
