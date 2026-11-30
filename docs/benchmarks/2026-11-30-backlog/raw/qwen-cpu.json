@@ -1,0 +1,258 @@
+{
+  "metadata": {
+    "platform": "Windows-11-10.0.26320-SP0",
+    "hashes": {
+      "server": "2155f699ce2a6d14ab2a5ad7450851014fe14f4eb00d118af6dc87ce5615b9b5",
+      "gguf": "ac2d97712095a558e31573f62f466a3f9d93990898b0ec79d7c974c1780d524a",
+      "tokenizer": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4",
+      "prompts": "329988a0e94791b507b93b6d8e3ed2530190a2d6f043e58ef02336e4d95cfd54"
+    }
+  },
+  "config": {
+    "RBITNET_MODEL": "Qwen3-0.6B-Q4_K_M.gguf",
+    "RBITNET_TOKENIZER": "tokenizer.json",
+    "RBITNET_BACKEND": "cpu",
+    "RBITNET_HYBRID_MAX_VRAM_MB": "6144",
+    "RBITNET_HYBRID_OUTPUT": "0",
+    "RBITNET_BIND": "127.0.0.1:61702",
+    "RAYON_NUM_THREADS": "16",
+    "RBITNET_MAX_SEQ": "2048"
+  },
+  "model": {
+    "created": 1796079865,
+    "id": "rbitnet-qwen3",
+    "loaded": true,
+    "metadata": {
+      "architecture": "qwen3",
+      "backend": "cpu",
+      "backend_accelerated": false,
+      "context_capacity": 2048,
+      "context_length": 40960,
+      "hybrid_offload": null,
+      "model_path": "Qwen3-0.6B-Q4_K_M.gguf",
+      "perf": {
+        "cuda_graph_replays": 0,
+        "expert_cache_evictions": 0,
+        "expert_cache_hits": 0,
+        "expert_cache_misses": 0,
+        "expert_cache_upload_bytes": 0,
+        "expert_cache_upload_ns": 0,
+        "gpu_attention_calls": 0,
+        "gpu_download_bytes": 0,
+        "gpu_gemv_calls": 0,
+        "gpu_gpt_full_tokens": 0,
+        "gpu_llama_batch_max_rows": 0,
+        "gpu_llama_batch_projections": 0,
+        "gpu_llama_batch_rows": 0,
+        "gpu_llama_batch_waves": 0,
+        "gpu_mla_full_tokens": 0,
+        "gpu_prefill_blocks": 0,
+        "gpu_prefill_tokens": 0,
+        "gpu_quant_gemm_calls": 0,
+        "gpu_qwen_full_tokens": 0,
+        "gpu_split_attention_queries": 0,
+        "gpu_tensor_gemm_calls": 0,
+        "gpu_upload_bytes": 0,
+        "i2s_cuda_gemv_calls": 0,
+        "kv_new_physical_pages": 0,
+        "kv_physical_pages": 0,
+        "kv_pool_active_seqs": 0,
+        "kv_pool_allocated_pages": 0,
+        "kv_pool_fragmentation_permille": 0,
+        "kv_pool_free_pages": 0,
+        "kv_quant_format_code": 0,
+        "kv_reused_physical_pages": 0,
+        "kv_write_bytes": 0,
+        "llama_cuda_batch_projections": 0,
+        "model_load_ms": 606,
+        "model_loads": 1,
+        "native_moe_fallback_layers": 0,
+        "native_moe_fallback_ns": 0,
+        "native_moe_resident_layers": 0,
+        "native_moe_resident_ns": 0,
+        "prefix_cache_bytes_saved": 0,
+        "prefix_cache_hits": 0,
+        "prefix_cache_misses": 0,
+        "q4k_pool_ns": 0,
+        "q4k_pool_outside_work_ns": 0,
+        "quant_matvec_calls": 0,
+        "quant_matvec_cols": 0,
+        "quant_matvec_ns": 0,
+        "quant_matvec_rows": 0,
+        "scheduler_batch_items": 0,
+        "scheduler_batches": 0,
+        "scheduler_decode_waves": 0,
+        "scheduler_iteration_budget": 0,
+        "scheduler_prefill_chunks": 0,
+        "scheduler_stall_free_iters": 0,
+        "scratch_alloc_bytes": 0,
+        "scratch_reuse_hits": 0,
+        "speculative_accepted_tokens": 0,
+        "speculative_draft_ns": 0,
+        "speculative_draft_tokens": 0,
+        "speculative_rollbacks": 0,
+        "speculative_target_tokens": 0,
+        "speculative_verified_tokens": 0,
+        "speculative_verify_blocks": 0,
+        "speculative_verify_ns": 0
+      },
+      "quantization": "type0:113,type12:168,type14:29",
+      "ready": true,
+      "summary": "GGUF v3 arch=qwen3 tensors=310 tensor_data@5952192",
+      "tensor_count": 310
+    },
+    "object": "model",
+    "owned_by": "rbitnet",
+    "ready": true
+  },
+  "rows": {
+    "short": [
+      {
+        "wall_ms": 3157.340500038117,
+        "usage": {
+          "completion_tokens": 32,
+          "prompt_tokens": 81,
+          "total_tokens": 113
+        },
+        "text": "Item 0: cedar box, glass lamp, river stone, copper key  \nItem 1: cedar box, glass lamp, river stone, copper key  \n",
+        "finish_reason": "length",
+        "text_sha256": "8bbe82373e96155ab814be46df7166cdd91b54790661489a6934343868bf8065",
+        "rss_bytes": 1242071040,
+        "delta": {
+          "rbitnet_inference_prefill_ms_sum": 929,
+          "rbitnet_inference_decode_ms_sum": 2213,
+          "rbitnet_core_gpu_gemv_calls_total": 0,
+          "rbitnet_core_gpu_upload_bytes_total": 0,
+          "rbitnet_core_gpu_download_bytes_total": 0,
+          "rbitnet_core_llama_cuda_batch_projections_total": 0,
+          "rbitnet_core_i2s_cuda_gemv_calls_total": 0,
+          "rbitnet_core_prefix_cache_hits_total": 0,
+          "rbitnet_core_q4k_pool_ns_total": 0,
+          "rbitnet_core_q4k_pool_outside_work_ns_total": 0
+        }
+      },
+      {
+        "wall_ms": 3068.1129000149667,
+        "usage": {
+          "completion_tokens": 32,
+          "prompt_tokens": 81,
+          "total_tokens": 113
+        },
+        "text": "Item 0: cedar box, glass lamp, river stone, copper key  \nItem 1: cedar box, glass lamp, river stone, copper key  \n",
+        "finish_reason": "length",
+        "text_sha256": "8bbe82373e96155ab814be46df7166cdd91b54790661489a6934343868bf8065",
+        "rss_bytes": 1242140672,
+        "delta": {
+          "rbitnet_inference_prefill_ms_sum": 847,
+          "rbitnet_inference_decode_ms_sum": 2194,
+          "rbitnet_core_gpu_gemv_calls_total": 0,
+          "rbitnet_core_gpu_upload_bytes_total": 0,
+          "rbitnet_core_gpu_download_bytes_total": 0,
+          "rbitnet_core_llama_cuda_batch_projections_total": 0,
+          "rbitnet_core_i2s_cuda_gemv_calls_total": 0,
+          "rbitnet_core_prefix_cache_hits_total": 0,
+          "rbitnet_core_q4k_pool_ns_total": 0,
+          "rbitnet_core_q4k_pool_outside_work_ns_total": 0
+        }
+      },
+      {
+        "wall_ms": 3844.5007000118494,
+        "usage": {
+          "completion_tokens": 32,
+          "prompt_tokens": 81,
+          "total_tokens": 113
+        },
+        "text": "Item 0: cedar box, glass lamp, river stone, copper key  \nItem 1: cedar box, glass lamp, river stone, copper key  \n",
+        "finish_reason": "length",
+        "text_sha256": "8bbe82373e96155ab814be46df7166cdd91b54790661489a6934343868bf8065",
+        "rss_bytes": 1242193920,
+        "delta": {
+          "rbitnet_inference_prefill_ms_sum": 888,
+          "rbitnet_inference_decode_ms_sum": 2942,
+          "rbitnet_core_gpu_gemv_calls_total": 0,
+          "rbitnet_core_gpu_upload_bytes_total": 0,
+          "rbitnet_core_gpu_download_bytes_total": 0,
+          "rbitnet_core_llama_cuda_batch_projections_total": 0,
+          "rbitnet_core_i2s_cuda_gemv_calls_total": 0,
+          "rbitnet_core_prefix_cache_hits_total": 0,
+          "rbitnet_core_q4k_pool_ns_total": 0,
+          "rbitnet_core_q4k_pool_outside_work_ns_total": 0
+        }
+      }
+    ],
+    "long": [
+      {
+        "wall_ms": 7146.890199976042,
+        "usage": {
+          "completion_tokens": 32,
+          "prompt_tokens": 437,
+          "total_tokens": 469
+        },
+        "text": "n<|start_header_id|>user<|end_header_id|>\nHuman: What is the name of the item that is not listed",
+        "finish_reason": "length",
+        "text_sha256": "f2dfb921f463a0271df02e4d942a8dd081a793c63904bd335e19b98213c7277c",
+        "rss_bytes": 1243779072,
+        "delta": {
+          "rbitnet_inference_prefill_ms_sum": 4687,
+          "rbitnet_inference_decode_ms_sum": 2429,
+          "rbitnet_core_gpu_gemv_calls_total": 0,
+          "rbitnet_core_gpu_upload_bytes_total": 0,
+          "rbitnet_core_gpu_download_bytes_total": 0,
+          "rbitnet_core_llama_cuda_batch_projections_total": 0,
+          "rbitnet_core_i2s_cuda_gemv_calls_total": 0,
+          "rbitnet_core_prefix_cache_hits_total": 0,
+          "rbitnet_core_q4k_pool_ns_total": 0,
+          "rbitnet_core_q4k_pool_outside_work_ns_total": 0
+        }
+      },
+      {
+        "wall_ms": 7127.236600033939,
+        "usage": {
+          "completion_tokens": 32,
+          "prompt_tokens": 437,
+          "total_tokens": 469
+        },
+        "text": "n<|start_header_id|>user<|end_header_id|>\nHuman: What is the name of the item that is not listed",
+        "finish_reason": "length",
+        "text_sha256": "f2dfb921f463a0271df02e4d942a8dd081a793c63904bd335e19b98213c7277c",
+        "rss_bytes": 1243807744,
+        "delta": {
+          "rbitnet_inference_prefill_ms_sum": 4832,
+          "rbitnet_inference_decode_ms_sum": 2278,
+          "rbitnet_core_gpu_gemv_calls_total": 0,
+          "rbitnet_core_gpu_upload_bytes_total": 0,
+          "rbitnet_core_gpu_download_bytes_total": 0,
+          "rbitnet_core_llama_cuda_batch_projections_total": 0,
+          "rbitnet_core_i2s_cuda_gemv_calls_total": 0,
+          "rbitnet_core_prefix_cache_hits_total": 0,
+          "rbitnet_core_q4k_pool_ns_total": 0,
+          "rbitnet_core_q4k_pool_outside_work_ns_total": 0
+        }
+      },
+      {
+        "wall_ms": 6921.3910000398755,
+        "usage": {
+          "completion_tokens": 32,
+          "prompt_tokens": 437,
+          "total_tokens": 469
+        },
+        "text": "n<|start_header_id|>user<|end_header_id|>\nHuman: What is the name of the item that is not listed",
+        "finish_reason": "length",
+        "text_sha256": "f2dfb921f463a0271df02e4d942a8dd081a793c63904bd335e19b98213c7277c",
+        "rss_bytes": 1244319744,
+        "delta": {
+          "rbitnet_inference_prefill_ms_sum": 4893,
+          "rbitnet_inference_decode_ms_sum": 1992,
+          "rbitnet_core_gpu_gemv_calls_total": 0,
+          "rbitnet_core_gpu_upload_bytes_total": 0,
+          "rbitnet_core_gpu_download_bytes_total": 0,
+          "rbitnet_core_llama_cuda_batch_projections_total": 0,
+          "rbitnet_core_i2s_cuda_gemv_calls_total": 0,
+          "rbitnet_core_prefix_cache_hits_total": 0,
+          "rbitnet_core_q4k_pool_ns_total": 0,
+          "rbitnet_core_q4k_pool_outside_work_ns_total": 0
+        }
+      }
+    ]
+  }
+}
