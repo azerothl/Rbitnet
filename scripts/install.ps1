@@ -72,13 +72,20 @@ $BinaryNames = @(
 )
 
 if ($Uninstall) {
-    if (Test-Path -LiteralPath $InstallDir) {
-        Remove-Item -LiteralPath $InstallDir -Recurse -Force
+    foreach ($name in $BinaryNames + @("compatible_models.json")) {
+        $file = Join-Path $InstallDir $name
+        if (Test-Path -LiteralPath $file -PathType Leaf) {
+            Remove-Item -LiteralPath $file -Force
+        }
+    }
+    if ((Test-Path -LiteralPath $InstallDir -PathType Container) -and
+        -not (Get-ChildItem -LiteralPath $InstallDir -Force | Select-Object -First 1)) {
+        [System.IO.Directory]::Delete($InstallDir)
     }
     if (-not $NoPath) {
         Remove-InstallDirFromUserPath $InstallDir
     }
-    Write-Host "Removed $InstallDir"
+    Write-Host "Removed Rbitnet files from $InstallDir"
     if ($NoPath) {
         Write-Host "PATH was not changed (-NoPath)."
     } else {
