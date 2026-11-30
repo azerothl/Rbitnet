@@ -83,6 +83,18 @@ RBITNET_CUDA_API int rbitnet_cuda_mxfp4_matvec(const void *w, size_t row_bytes, 
 RBITNET_CUDA_API int rbitnet_cuda_mxfp4_matvec_device(const void *w, size_t row_bytes, const float *x, size_t x_len, size_t ne1, float *y);
 RBITNET_CUDA_API int rbitnet_cuda_tq2_0_matvec(const void *w, size_t row_bytes, const float *x, size_t x_len, size_t ne1, float *y);
 RBITNET_CUDA_API int rbitnet_cuda_tq2_0_matvec_device(const void *w, size_t row_bytes, const float *x, size_t x_len, size_t ne1, float *y);
+// I2_S codes are already resident. Activations use the CPU i8 quantizer so
+// CPU/CUDA agree on rounding, activation sum and weight scale.
+RBITNET_CUDA_API int rbitnet_cuda_i2_s_matvec_device(const void *w, size_t row_bytes,
+    const int8_t *x, size_t cols, size_t rows, int32_t activation_sum,
+    float activation_scale, float weight_scale, float *y);
+typedef struct RbitnetI2sActivationScale {
+    int32_t sum;
+    float scale;
+} RbitnetI2sActivationScale;
+RBITNET_CUDA_API int rbitnet_cuda_i2_s_batch_device(const void *w, size_t row_bytes,
+    const int8_t *x, size_t cols, size_t rows, size_t tokens,
+    const RbitnetI2sActivationScale *scales, float weight_scale, float *y);
 
 RBITNET_CUDA_API int rbitnet_cuda_quant_matvec_batch_device(unsigned ty, const void *w, size_t row_bytes,
     const float *x, size_t cols, size_t rows, size_t batches, float *y);
