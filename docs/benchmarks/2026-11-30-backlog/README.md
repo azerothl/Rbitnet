@@ -11,7 +11,7 @@ hashes. The harness is [bench_bitnet_ablation.py](../../../scripts/bench_bitnet_
 ## BitNet I2_S
 
 Model SHA-256 `4221b252fdd5fd25e15847adfeb5ee88886506ba50b8a34548374492884c2162`.
-Same calibrated 61- and 381-token prompts from the [November prefill report](../2026-11-09-i2s-prefill-batch-195/README.md).
+Same calibrated 61- and 381-token prompts from the [November prefill report](https://github.com/azerothl/Rbitnet/blob/fb4a31c7c9407ec857dcc24f9646c64d8fdcf099/docs/benchmarks/2026-11-09-i2s-prefill-batch-195/README.md).
 One short warmup per process, one client, three measured repetitions per
 prompt, greedy sampling, 32 output tokens, and a 6144 MiB CUDA offload budget.
 The historical #197/#198 prompts had 70 and 390 tokens.
@@ -26,7 +26,7 @@ The historical #197/#198 prompts had 70 and 390 tokens.
 | Packed CUDA I2_S batched (second build) | 785 ms | 8026 ms | 12.32 tok/s | 6510 | same |
 
 - [#188](https://github.com/azerothl/Rbitnet/issues/188) — The official GGUF
-  serves requests. The [existing eight-turn report](../2026-11-09-bitnet-long-conv-188/README.md)
+  serves requests. The [existing eight-turn report](https://github.com/azerothl/Rbitnet/blob/fb4a31c7c9407ec857dcc24f9646c64d8fdcf099/docs/benchmarks/2026-11-09-bitnet-long-conv-188/README.md)
   records 15.56 tok/s at the slowest turn with #211, below the 20 tok/s floor.
   The agent loop passed in that report. The new run with the repaired prefix
   cache reached 8.74 tok/s at the slowest turn and 13.42 tok/s at turn eight
