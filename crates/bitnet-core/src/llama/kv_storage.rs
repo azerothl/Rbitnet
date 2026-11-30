@@ -381,6 +381,18 @@ impl PagedSeqKv {
         Self::new_inner(cfg, page_tokens, max_pages, None, quant_format)
     }
 
+    pub(crate) fn new_qwen3_q8(layers: usize, stride: usize, capacity: usize) -> Result<Self> {
+        let page_tokens = 32;
+        Self::new_layout(
+            layers,
+            stride,
+            page_tokens,
+            capacity.div_ceil(page_tokens),
+            None,
+            KvQuantFormat::Q8,
+        )
+    }
+
     pub fn new_with_shared(
         cfg: &LlamaConfig,
         page_tokens: usize,
@@ -401,6 +413,24 @@ impl PagedSeqKv {
         shared: Option<Arc<Mutex<SharedPhysKvStore>>>,
         quant_format: KvQuantFormat,
     ) -> Result<Self> {
+        Self::new_layout(
+            cfg.n_layer,
+            cfg.n_kv * cfg.head_dim,
+            page_tokens,
+            max_pages,
+            shared,
+            quant_format,
+        )
+    }
+
+    fn new_layout(
+        n_layer: usize,
+        stride: usize,
+        page_tokens: usize,
+        max_pages: usize,
+        shared: Option<Arc<Mutex<SharedPhysKvStore>>>,
+        quant_format: KvQuantFormat,
+    ) -> Result<Self> {
         if page_tokens == 0 {
             return Err(BitNetError::Inference(
                 "paged KV: page_tokens must be >= 1".into(),
@@ -411,8 +441,6 @@ impl PagedSeqKv {
                 "paged KV: max_pages must be >= 1".into(),
             ));
         }
-        let stride = cfg.n_kv * cfg.head_dim;
-        let n_layer = cfg.n_layer;
         Ok(Self {
             n_layer,
             stride,
