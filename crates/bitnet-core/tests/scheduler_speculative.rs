@@ -477,93 +477,46 @@ impl ModelExecutor for EosStepExecutor {
     }
 }
 
-struct BurstFinishExecutor {
-    first_eos: bool,
-    calls: std::sync::atomic::AtomicUsize,
-}
-impl ModelExecutor for BurstFinishExecutor {
-    fn family(&self) -> &'static str {
-        "llama"
-    }
-    fn backend(&self) -> bitnet_core::backend::BackendKind {
-        bitnet_core::backend::BackendKind::Cpu
-    }
-    fn backend_accelerated(&self) -> bool {
-        false
-    }
-    fn is_ready(&self) -> bool {
-        true
-    }
-    fn openai_model_id(&self, _: Option<&GgufArchive>) -> Option<String> {
-        None
-    }
-    fn count_prompt_tokens(&self, _: &str) -> Result<u32> {
-        Ok(1)
-    }
-    fn generate_with_timings(
-        &self,
-        _: &str,
-        max_tokens: u32,
-        _: SamplingOptions,
-    ) -> Result<(String, PhaseTimings)> {
-        let call = self
-            .calls
-            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        assert!(call < 2, "a completed burst must never restart generation");
-        let stop = self.first_eos || call == 1;
-        let count = if self.first_eos {
-            0
-        } else if call == 0 {
-            max_tokens
-        } else {
-            1
-        };
-        Ok((
-            "x".repeat(count as usize),
-            PhaseTimings {
-                prompt_tokens: 1,
-                completion_tokens: count,
-                finish_reason: if stop {
-                    bitnet_core::timings::GenerationFinishReason::Stop
-                } else {
-                    bitnet_core::timings::GenerationFinishReason::Length
-                },
-                ..Default::default()
-            },
-        ))
-    }
-}
 #[test]
-fn legacy_burst_respects_first_eos_and_uses_the_last_actual_termination_reason() {
-    use bitnet_core::timings::GenerationFinishReason;
-    for first_eos in [true, false] {
-        let executor = BurstFinishExecutor {
-            first_eos,
-            calls: std::sync::atomic::AtomicUsize::new(0),
-        };
-        let mut scheduler = test_scheduler(false, false, DraftPath::TargetModel, 1, 8);
+fn requesting_native_mtp_fails_before_generation_in_every_scheduler_mode() {
+    let executor = EosStepExecutor {
+        calls: std::sync::atomic::AtomicUsize::new(0),
+    };
+    let req = InferenceRequest {
+        prompt: "normal".into(),
+        max_tokens: 5,
+        sampling: SamplingOptions::from_temperature(0.0),
+    };
+    let batch = InferenceBatch {
+        requests: vec![ScheduledRequest {
+            id: 1,
+            request: req.clone(),
+        }],
+    };
+    for speculative in [false, true] {
+        let mut scheduler = test_scheduler(true, speculative, DraftPath::TargetModel, 1, 8);
         scheduler.mtp_k = 2;
-        let result = scheduler
-            .run(
-                &executor,
-                &InferenceRequest {
-                    prompt: "burst".into(),
-                    max_tokens: 5,
-                    sampling: SamplingOptions::from_temperature(0.),
-                },
-            )
-            .unwrap();
-        assert_eq!(result.stats.finish_reason, GenerationFinishReason::Stop);
-        assert_eq!(
-            result.stats.completion_tokens,
-            if first_eos { 0 } else { 3 }
-        );
-        assert_eq!(
-            executor.calls.load(std::sync::atomic::Ordering::Relaxed),
-            if first_eos { 1 } else { 2 }
-        );
+        let mut emitted = false;
+        let errors = [
+            scheduler.run(&executor, &req).unwrap_err(),
+            scheduler
+                .run_streaming(&executor, &req, &mut |_| {
+                    emitted = true;
+                    Ok(())
+                })
+                .unwrap_err(),
+            scheduler.run_batch(&executor, &batch).unwrap_err(),
+            scheduler.run_batch_waves(&executor, &batch).unwrap_err(),
+        ];
+        for error in errors {
+            assert_eq!(error.http_status_for_chat_completion(), 501);
+            assert!(error.to_string().contains("RBITNET_MTP_K"));
+        }
+        assert!(!emitted);
     }
+    assert_eq!(executor.calls.load(std::sync::atomic::Ordering::Relaxed), 0);
 }
+
 #[test]
 fn eos_zero_output_finishes_both_queue_modes_while_other_members_reach_their_budget() {
     use bitnet_core::scheduler::{InferenceBatch, ScheduledRequest};
