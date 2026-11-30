@@ -215,15 +215,6 @@ impl BatchOptions {
                 }
             }
         }
-        if std::env::var("RBITNET_MTP_K")
-            .ok()
-            .and_then(|s| s.parse::<u32>().ok())
-            .is_some_and(|n| n > 1)
-        {
-            return Err(BitNetError::Inference(
-                "RBITNET_MTP_K bursts are not validated with RBITNET_CUDA_CONTINUOUS".into(),
-            ));
-        }
         if std::env::var("RBITNET_CUDA_PREFILL").as_deref() != Ok("1") {
             return Err(BitNetError::Inference(
                 "RBITNET_CUDA_CONTINUOUS requires RBITNET_CUDA_PREFILL=1".into(),

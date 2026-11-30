@@ -453,7 +453,7 @@ fn dot_row_i2_s(row: &[u8], x: &[f32]) -> f32 {
     acc
 }
 
-fn i2s_scale(payload: &[u8], row_bytes: usize, ne1: usize) -> Result<f32> {
+pub(crate) fn i2s_scale(payload: &[u8], row_bytes: usize, ne1: usize) -> Result<f32> {
     let off = row_bytes
         .checked_mul(ne1)
         .ok_or_else(|| BitNetError::InvalidGguf("I2_S scale offset overflow".into()))?;
@@ -2428,6 +2428,60 @@ fn quantize_q8_k(x: &[f32]) -> Q8KAct {
     Q8KAct { d, qs, bsums }
 }
 
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+unsafe fn dot_q4_k_q8k_avx2(row: &[u8], act: &Q8KAct) -> f32 {
+    use std::arch::x86_64::*;
+    let mask = _mm256_set1_epi8(0x0f);
+    let ones = _mm256_set1_epi16(1);
+    let mut total = 0.0;
+    for (block_index, block) in row.chunks_exact(144).enumerate() {
+        let d = fp16_to_f32(u16::from_le_bytes([block[0], block[1]]));
+        let dmin = fp16_to_f32(u16::from_le_bytes([block[2], block[3]]));
+        let mut sum = 0;
+        let mut mins = 0;
+        for pair in 0..4 {
+            let packed = _mm256_loadu_si256(block.as_ptr().add(16 + pair * 32).cast());
+            for (half, codes) in [
+                _mm256_and_si256(packed, mask),
+                _mm256_and_si256(_mm256_srli_epi16::<4>(packed), mask),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let group = pair * 2 + half;
+                let q = _mm256_loadu_si256(act.qs.as_ptr().add(block_index * 256 + group * 32).cast());
+                let (scale, min) = super::dequant::get_scale_min_k4(group, &block[4..16]);
+                let dot = _mm256_madd_epi16(_mm256_maddubs_epi16(codes, q), ones);
+                sum += i32::from(scale) * hsum_i32_8(dot);
+                let sums = &act.bsums[block_index * 16 + group * 2..][..2];
+                mins += i32::from(min) * (i32::from(sums[0]) + i32::from(sums[1]));
+            }
+        }
+        total += act.d[block_index] * (d * sum as f32 - dmin * mins as f32);
+    }
+    total
+}
+
+#[cfg(target_arch = "x86_64")]
+fn matvec_q4_k_q8k(payload: &[u8], row_bytes: usize, x: &[f32], rows: usize) -> Vec<f32> {
+    let activation = quantize_q8_k(x);
+    let pool = quant_matvec_thread_pool();
+    let band = rows.div_ceil(pool.current_num_threads()).max(1);
+    let mut output = vec![0.0; rows];
+    pool.install(|| {
+        output.par_chunks_mut(band).enumerate().for_each(|(i, targets)| {
+            let start = i * band * row_bytes;
+            let weights = &payload[start..start + targets.len() * row_bytes];
+            for (target, row) in targets.iter_mut().zip(weights.chunks_exact(row_bytes)) {
+                // Caller checks AVX2 and the complete 256-element block layout.
+                *target = unsafe { dot_q4_k_q8k_avx2(row, &activation) };
+            }
+        });
+    });
+    output
+}
+
 fn tq2_q8k_layout(row_bytes: usize, ne0: usize) -> bool {
     ne0 > 0 && ne0.is_multiple_of(256) && row_bytes == (ne0 / 256) * 66
 }
@@ -2993,12 +3047,20 @@ fn matvec_rows_parallel_original(
     }
     let chunk_rows = ne1.div_ceil(threads);
     let chunk_starts: Vec<usize> = (0..ne1).step_by(chunk_rows).collect();
+    use std::sync::atomic::{AtomicU64, Ordering};
+    let profile = ty == 12 && std::env::var("RBITNET_PROFILE_Q4K_POOL").as_deref() == Ok("1");
+    let submitted = profile.then(Instant::now);
+    let first_work = AtomicU64::new(u64::MAX);
+    let last_work = AtomicU64::new(0);
     let chunk_results: Vec<std::result::Result<(usize, Vec<f32>), BitNetError>> =
         pool.install(|| {
             chunk_starts
                 .par_iter()
                 .copied()
                 .map(|chunk_start| {
+                    if let Some(t) = submitted {
+                        first_work.fetch_min(t.elapsed().as_nanos() as u64, Ordering::Relaxed);
+                    }
                     let chunk_end = (chunk_start + chunk_rows).min(ne1);
                     let mut y = vec![0.0f32; chunk_end - chunk_start];
                     for (local, o) in (chunk_start..chunk_end).enumerate() {
@@ -3006,10 +3068,20 @@ fn matvec_rows_parallel_original(
                         let row = &payload[row_start..row_start + row_bytes];
                         y[local] = dot_row(ty, row, x)?;
                     }
+                    if let Some(t) = submitted {
+                        last_work.fetch_max(t.elapsed().as_nanos() as u64, Ordering::Relaxed);
+                    }
                     Ok((chunk_start, y))
                 })
                 .collect()
         });
+    if let Some(t) = submitted {
+        let total_ns = t.elapsed().as_nanos() as u64;
+        let active_ns = last_work
+            .load(Ordering::Relaxed)
+            .saturating_sub(first_work.load(Ordering::Relaxed));
+        crate::perf::record_q4k_pool(total_ns, total_ns.saturating_sub(active_ns));
+    }
     let mut rows = Vec::with_capacity(chunk_results.len());
     for r in chunk_results {
         rows.push(r?);
@@ -3120,6 +3192,88 @@ pub fn matvec_device_quant_optional(
             "CUDA device-resident quant matvec failed for ggml_type={ty} status={status}"
         ))))
     }
+}
+
+pub(crate) fn matvec_device_i2s_optional(
+    weights: *mut c_void,
+    row_bytes: usize,
+    x: &[f32],
+    rows: usize,
+    weight_scale: f32,
+) -> Option<Vec<f32>> {
+    type I2sMatvec = unsafe extern "C" fn(
+        *const c_void, usize, *const i8, usize, usize, i32, f32, f32, *mut f32,
+    ) -> i32;
+    if !i2s_i8_preferred() {
+        return None;
+    }
+    let lib = load_cuda_quant_library()?;
+    let kernel = unsafe { lib.get::<I2sMatvec>(b"rbitnet_cuda_i2_s_matvec_device\0").ok()? };
+    let act = quantize_i2s_i8(x);
+    let mut out = vec![0.0; rows];
+    let status = unsafe {
+        kernel(
+            weights, row_bytes, act.qs.as_ptr(), x.len(), rows,
+            act.sum, act.inv_scale, weight_scale, out.as_mut_ptr(),
+        )
+    };
+    if status != 0 {
+        tracing::debug!(status, "resident I2_S CUDA projection fell back to CPU");
+        return None;
+    }
+    crate::perf::record_i2s_cuda_gemv();
+    crate::perf::record_gpu_transfer(x.len() as u64, (rows * size_of::<f32>()) as u64, 1);
+    Some(out)
+}
+
+pub(crate) fn matvec_device_i2s_batch_optional(
+    weights: *mut c_void,
+    row_bytes: usize,
+    xs: &[f32],
+    rows: usize,
+    tokens: usize,
+    weight_scale: f32,
+) -> Option<Vec<f32>> {
+    #[repr(C)]
+    struct ActivationScale { sum: i32, scale: f32 }
+    type I2sBatch = unsafe extern "C" fn(
+        *const c_void, usize, *const i8, usize, usize, usize,
+        *const ActivationScale, f32, *mut f32,
+    ) -> i32;
+    if !(2..=256).contains(&tokens) || !i2s_i8_preferred() {
+        return None;
+    }
+    let cols = xs.len() / tokens;
+    if cols == 0 || !cols.is_multiple_of(128) || row_bytes != cols / 4
+        || xs.len() != cols * tokens
+    {
+        return None;
+    }
+    let lib = load_cuda_quant_library()?;
+    let kernel = unsafe { lib.get::<I2sBatch>(b"rbitnet_cuda_i2_s_batch_device\0").ok()? };
+    let mut codes = Vec::with_capacity(xs.len());
+    let mut scales = Vec::with_capacity(tokens);
+    let mut scratch = Vec::new();
+    for row in xs.chunks_exact(cols) {
+        let (sum, scale) = quantize_i2s_i8_into(row, &mut scratch);
+        codes.extend_from_slice(&scratch);
+        scales.push(ActivationScale { sum, scale });
+    }
+    let mut out = vec![0.0; rows.checked_mul(tokens)?];
+    let status = unsafe {
+        kernel(weights, row_bytes, codes.as_ptr(), cols, rows, tokens,
+               scales.as_ptr(), weight_scale, out.as_mut_ptr())
+    };
+    if status != 0 {
+        tracing::debug!(status, "resident I2_S batch fell back to individual projections");
+        return None;
+    }
+    crate::perf::record_gpu_transfer(
+        (codes.len() + scales.len() * size_of::<ActivationScale>()) as u64,
+        (out.len() * size_of::<f32>()) as u64,
+        0,
+    );
+    Some(out)
 }
 
 struct LoadedCudaLibrary {
@@ -4039,6 +4193,14 @@ fn matvec_rows_parallel(
     x: &[f32],
     ne1: usize,
 ) -> Result<Vec<f32>> {
+    #[cfg(target_arch = "x86_64")]
+    if ty == 12 && !x.is_empty() && x.len().is_multiple_of(256)
+        && row_bytes == (x.len() / 256) * 144
+        && std::arch::is_x86_feature_detected!("avx2")
+        && std::env::var("RBITNET_Q4K_Q8K").as_deref() == Ok("1")
+    {
+        return Ok(matvec_q4_k_q8k(payload, row_bytes, x, ne1));
+    }
     static DIRECT: OnceLock<bool> = OnceLock::new();
     if *DIRECT.get_or_init(|| std::env::var("RBITNET_CPU_DIRECT_ROWS").as_deref() == Ok("1")) {
         matvec_rows_direct(ty, payload, row_bytes, x, ne1)
@@ -4090,6 +4252,35 @@ fn matvec_rows_direct(
 #[cfg(test)]
 mod direct_row_tests {
     use super::*;
+
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn q4k_q8k_avx2_matches_dequantized_reference_for_the_same_activations() {
+        if !std::arch::is_x86_feature_detected!("avx2") {
+            return;
+        }
+        let x: Vec<_> = (0..256 * 3)
+            .map(|i| if i < 256 { 0.0 } else { ((i * 13 % 255) as f32 - 127.0) / 32.0 })
+            .collect();
+        let act = quantize_q8_k(&x);
+        for pattern in [0, 0xff, 0x37] {
+            let mut row = vec![0u8; 144 * 3];
+            for block in row.chunks_exact_mut(144) {
+                block[..2].copy_from_slice(&f16::from_f32(0.125).to_bits().to_le_bytes());
+                block[2..4].copy_from_slice(&f16::from_f32(0.03125).to_bits().to_le_bytes());
+                for (i, byte) in block[4..].iter_mut().enumerate() {
+                    *byte = (i as u8).wrapping_mul(pattern);
+                }
+            }
+            let reconstructed: Vec<_> = act.qs.iter().enumerate()
+                .map(|(i, &q)| f32::from(q) * act.d[i / 256])
+                .collect();
+            let reference = dot_row_q4_k(&row, &reconstructed).unwrap();
+            let actual = unsafe { dot_q4_k_q8k_avx2(&row, &act) };
+            assert!((actual - reference).abs() <= 0.003 + reference.abs() * 1.0e-5,
+                    "pattern {pattern:#x}: got {actual}, reference {reference}");
+        }
+    }
 
     #[test]
     fn cpu_direct_rows_match_original_bits_across_quant_formats_and_tail_bands() {

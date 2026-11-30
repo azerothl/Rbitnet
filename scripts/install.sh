@@ -56,13 +56,20 @@ add_path_line() {
 }
 
 if [ "$UNINSTALL" -eq 1 ]; then
-  rm -rf "$INSTALL_DIR"
+  for name in rbitnet rbitnet-server rbitnet-runner rbitnet-proxy compatible_models.json; do
+    entry="$INSTALL_DIR/$name"
+    if [ -f "$entry" ] || [ -L "$entry" ]; then
+      rm -f -- "$entry"
+    fi
+  done
+  # A custom prefix may contain other programs or user files.
+  rmdir -- "$INSTALL_DIR" 2>/dev/null || :
   if [ "$NO_PATH" -eq 0 ]; then
     for file in $(path_files); do
       remove_path_lines "$file"
     done
   fi
-  echo "Removed $INSTALL_DIR"
+  echo "Removed Rbitnet files from $INSTALL_DIR"
   if [ "$NO_PATH" -eq 0 ]; then
     echo "Open a new terminal. rbitnet is no longer on PATH."
   else

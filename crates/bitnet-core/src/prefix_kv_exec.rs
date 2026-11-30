@@ -67,35 +67,21 @@ pub fn shared_prefix_kv_execution_cache() -> SharedPrefixKvExecutionCache {
 
 pub fn snapshot_dense_kv(kv: &KvStorage, token_count: usize) -> Option<DenseKvSnapshot> {
     match kv {
-        KvStorage::Dense(d) => Some(DenseKvSnapshot {
-            k: d.k.clone(),
-            v: d.v.clone(),
-            token_count,
-        }),
-        KvStorage::Paged(_) => None,
+        KvStorage::Dense(d) if token_count <= d.max_seq => {
+            let elements = token_count * d.n_kv * d.head_dim;
+            Some(DenseKvSnapshot {
+                k: d.k.iter().map(|row| row[..elements].to_vec()).collect(),
+                v: d.v.iter().map(|row| row[..elements].to_vec()).collect(),
+                token_count,
+            })
+        }
+        _ => None,
     }
 }
 
 pub fn restore_dense_kv(kv: &mut KvStorage, snap: &DenseKvSnapshot) -> bool {
     match kv {
-        KvStorage::Dense(d) => {
-            if d.k.len() != snap.k.len() || d.v.len() != snap.v.len() {
-                return false;
-            }
-            for (dst, src) in d.k.iter_mut().zip(snap.k.iter()) {
-                if dst.len() != src.len() {
-                    return false;
-                }
-                dst.copy_from_slice(src);
-            }
-            for (dst, src) in d.v.iter_mut().zip(snap.v.iter()) {
-                if dst.len() != src.len() {
-                    return false;
-                }
-                dst.copy_from_slice(src);
-            }
-            true
-        }
+        KvStorage::Dense(d) => d.restore_prefix_rows(&snap.k, &snap.v, snap.token_count),
         KvStorage::Paged(_) => false,
     }
 }

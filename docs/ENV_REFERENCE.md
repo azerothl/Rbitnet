@@ -86,12 +86,17 @@ Single index for **`rbitnet-server`** / **`rbitnet serve`** and **`bitnet-core`*
 | `RBITNET_CUDA_MLA_FULL_GRAPH` | on when resident MLA enabled | `0` runs the same segmented MLA kernels eagerly. `rbitnet_core_gpu_mla_full_tokens_total` counts successfully completed resident tokens. |
 | `RBITNET_REQUIRE_MLA_FULL` | off | `1` rejects a missing/incompatible resident MLA pipeline or an insufficient backbone/state budget; otherwise the existing partial runtime remains available. |
 | `RBITNET_CUDA_PREFILL_TF32X3` | off | Compensated Tensor Core GEMM for large resident Llama or dense Qwen block projections; requires their respective prefill option and SM80+. Small projections remain SIMT. Explicit native configuration and actual launch counter; approximate F32 accuracy, no bit-exact guarantee. See [PERFORMANCE_CACHE_STACK.md](PERFORMANCE_CACHE_STACK.md). |
+| `RBITNET_LLAMA_CUDA_BATCH` | off | Experimental CUDA matrix projections for multi-token prefill in the host Llama and BitNet runtime. Requires a native CUDA library with the GEMM symbol. Retains per-token projection as a fallback and leaves single-token decode unchanged. |
+| `RBITNET_I2S_CUDA` | off | Experimental compact GPU placement of BitNet I2_S matrices. Uses the CPU i8 activation quantizer and a resident CUDA GEMV. Falls back to CPU if the native symbol or resources are unavailable. |
+| `RBITNET_Q4K_Q8K` | off | Experimental CPU Q4_K GEMV with Q8_K activations and AVX2. Changes numerical rounding and leaves batched prefill on its current kernel. |
+| `RBITNET_PROFILE_Q4K_POOL` | off | Time dispatch and completion around the original CPU Q4_K GEMV worker bands. The outside-work counter excludes any scheduling cost hidden by other active workers. |
+| `RBITNET_QWEN3_PAGED_Q8` | off | Experimental CPU KV cache for dense Qwen3 with 32-token pages and Q8 encoding. The default cache is dense F32. |
 | `RBITNET_CUDA_QWEN_FULL` | on | Dense Qwen3.5 CUDA token pipeline (attention, GDN, FFN, output head) when the backend is CUDA, the model is dense, and context capacity is at most 8192. Set `0` to keep the partial path. A missing CUDA library skips the pipeline. |
 | `RBITNET_CUDA_QWEN_PREFILL` | on | Causal dense Qwen block prefill with the full CUDA pipeline, up to 128 tokens and bounded by `RBITNET_PREFILL_CHUNK_TOKENS`. Set `0` to keep the serial GPU pipeline. Batched projections, convolution and GDN scan, last-token logits only, one sync per block. Stops at exact prefix checkpoint boundaries. Old DLL/missing workspace retain the serial GPU pipeline. |
 | `RBITNET_CPU_SIMD_QUANT` | on | Decode packed weights into AVX2/FMA registers with F16C; `0` restores the older block decoder. Activations remain F32. |
 | `RBITNET_CPU_AVX512` | auto | Use 16-lane kernels when AVX512F/BW are available; `0` uses the 8-lane AVX2 path. |
 | `RAYON_NUM_THREADS` | available CPUs | Also controls the dedicated quantized matvec pool; set before loading a runtime. |
-| `RBITNET_MTP_K` | `1` | Multi-token burst width when `>1` (Atlas-style MTP scheduler hook). |
+| `RBITNET_MTP_K` | `1` | Reserved for native multi-token prediction. Values greater than 1 are rejected because no native MTP head is supported. |
 | `RBITNET_KV_POOL` | off | Enable process-wide shared physical KV pages end-to-end (`kv_pool.rs`). Implies paged slabs for Llama runtime; reclaim on `clear()` / sequence close. Prefer with `RBITNET_LLAMA_PAGED_KV=1`. Bench: `scripts/bench_paged_kv.sh`. |
 | `RBITNET_KV_POOL_MAX_SEQS` | `8` | Max concurrent sequences / per-seq logical page budget divisor in `PagedKvPool`. |
 | `RBITNET_KV_SIDECAR_URL` | (none) | Optional external KV sidecar base URL; see [KV_SIDECAR_SPEC.md](KV_SIDECAR_SPEC.md). |

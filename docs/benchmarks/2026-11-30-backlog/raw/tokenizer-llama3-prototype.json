@@ -1,0 +1,525 @@
+{
+  "hashes": {
+    "gguf": "3f5a22426976ab26cfe84dba63c1d08391717abb1af893e10f1b2968d862dcc1",
+    "sidecar": "6b9e4e7fb171f92fd137b777cc2714bf87d11576700a1dcd7a399e7bbe39537b",
+    "corpus": "226834242fb4f81859e2e8d59e97506d0abdb9d5b88189140213aedff4b8491b"
+  },
+  "libraries": {
+    "gguf": "0.19.0",
+    "tokenizers": "0.23.2"
+  },
+  "start_ms": {
+    "sidecar": [
+      701.9443000899628,
+      708.877700031735,
+      712.5260999891907
+    ],
+    "embedded": [
+      15594.143399968743,
+      14899.553199997172,
+      15760.552999912761
+    ]
+  },
+  "median_ms": {
+    "sidecar": 708.877700031735,
+    "embedded": 15594.143399968743
+  },
+  "rows": [
+    {
+      "text": "The inventory.",
+      "add_bos": true,
+      "sidecar": [
+        128000,
+        791,
+        15808,
+        13
+      ],
+      "embedded": [
+        128000,
+        791,
+        15808,
+        13
+      ],
+      "equal": true
+    },
+    {
+      "text": " The inventory.",
+      "add_bos": true,
+      "sidecar": [
+        128000,
+        578,
+        15808,
+        13
+      ],
+      "embedded": [
+        128000,
+        578,
+        15808,
+        13
+      ],
+      "equal": true
+    },
+    {
+      "text": "  leading\tand trailing  ",
+      "add_bos": true,
+      "sidecar": [
+        128000,
+        220,
+        6522,
+        53577,
+        28848,
+        256
+      ],
+      "embedded": [
+        128000,
+        220,
+        6522,
+        53577,
+        28848,
+        256
+      ],
+      "equal": true
+    },
+    {
+      "text": "bonjour\r\n\u00e0 tous",
+      "add_bos": true,
+      "sidecar": [
+        128000,
+        6098,
+        30362,
+        319,
+        6496,
+        26725
+      ],
+      "embedded": [
+        128000,
+        6098,
+        30362,
+        319,
+        6496,
+        26725
+      ],
+      "equal": true
+    },
+    {
+      "text": "caf\u00e9 / cafe\u0301",
+      "add_bos": true,
+      "sidecar": [
+        128000,
+        936,
+        59958,
+        611,
+        42030,
+        54939
+      ],
+      "embedded": [
+        128000,
+        936,
+        59958,
+        611,
+        42030,
+        54939
+      ],
+      "equal": true
+    },
+    {
+      "text": "\u6f22\u5b57 \u0627\u0644\u0639\u0631\u0628\u064a\u0629",
+      "add_bos": true,
+      "sidecar": [
+        128000,
+        115953,
+        19113,
+        110356
+      ],
+      "embedded": [
+        128000,
+        115953,
+        19113,
+        110356
+      ],
+      "equal": true
+    },
+    {
+      "text": "\ud83d\udc69\u200d\ud83d\udcbb \ud83c\uddeb\ud83c\uddf7",
+      "add_bos": true,
+      "sidecar": [
+        128000,
+        9468,
+        239,
+        102,
+        102470,
+        93273,
+        119,
+        11410,
+        229,
+        104,
+        9468,
+        229,
+        115
+      ],
+      "embedded": [
+        128000,
+        9468,
+        239,
+        102,
+        102470,
+        93273,
+        119,
+        11410,
+        229,
+        104,
+        9468,
+        229,
+        115
+      ],
+      "equal": true
+    },
+    {
+      "text": "{\"key\": [1,2,-3.14]}",
+      "add_bos": true,
+      "sidecar": [
+        128000,
+        5018,
+        798,
+        794,
+        510,
+        16,
+        11,
+        17,
+        5106,
+        18,
+        13,
+        975,
+        14316
+      ],
+      "embedded": [
+        128000,
+        5018,
+        798,
+        794,
+        510,
+        16,
+        11,
+        17,
+        5106,
+        18,
+        13,
+        975,
+        14316
+      ],
+      "equal": true
+    },
+    {
+      "text": "x\u00a0y\u202fz",
+      "add_bos": true,
+      "sidecar": [
+        128000,
+        87,
+        4194,
+        88,
+        113012,
+        89
+      ],
+      "embedded": [
+        128000,
+        87,
+        4194,
+        88,
+        113012,
+        89
+      ],
+      "equal": true
+    },
+    {
+      "text": "<|begin_of_text|>hello<|eot_id|>",
+      "add_bos": true,
+      "sidecar": [
+        128000,
+        128000,
+        15339,
+        128009
+      ],
+      "embedded": [
+        128000,
+        128000,
+        15339,
+        128009
+      ],
+      "equal": true
+    },
+    {
+      "text": "A<|end_of_text|>B",
+      "add_bos": true,
+      "sidecar": [
+        128000,
+        32,
+        128001,
+        33
+      ],
+      "embedded": [
+        128000,
+        32,
+        128001,
+        33
+      ],
+      "equal": true
+    },
+    {
+      "text": "<|start_header_id|>user<|end_header_id|>\n\nhi",
+      "add_bos": true,
+      "sidecar": [
+        128000,
+        128006,
+        882,
+        128007,
+        271,
+        6151
+      ],
+      "embedded": [
+        128000,
+        128006,
+        882,
+        128007,
+        271,
+        6151
+      ],
+      "equal": true
+    },
+    {
+      "text": "The inventory.",
+      "add_bos": false,
+      "sidecar": [
+        791,
+        15808,
+        13
+      ],
+      "embedded": [
+        791,
+        15808,
+        13
+      ],
+      "equal": true
+    },
+    {
+      "text": " The inventory.",
+      "add_bos": false,
+      "sidecar": [
+        578,
+        15808,
+        13
+      ],
+      "embedded": [
+        578,
+        15808,
+        13
+      ],
+      "equal": true
+    },
+    {
+      "text": "  leading\tand trailing  ",
+      "add_bos": false,
+      "sidecar": [
+        220,
+        6522,
+        53577,
+        28848,
+        256
+      ],
+      "embedded": [
+        220,
+        6522,
+        53577,
+        28848,
+        256
+      ],
+      "equal": true
+    },
+    {
+      "text": "bonjour\r\n\u00e0 tous",
+      "add_bos": false,
+      "sidecar": [
+        6098,
+        30362,
+        319,
+        6496,
+        26725
+      ],
+      "embedded": [
+        6098,
+        30362,
+        319,
+        6496,
+        26725
+      ],
+      "equal": true
+    },
+    {
+      "text": "caf\u00e9 / cafe\u0301",
+      "add_bos": false,
+      "sidecar": [
+        936,
+        59958,
+        611,
+        42030,
+        54939
+      ],
+      "embedded": [
+        936,
+        59958,
+        611,
+        42030,
+        54939
+      ],
+      "equal": true
+    },
+    {
+      "text": "\u6f22\u5b57 \u0627\u0644\u0639\u0631\u0628\u064a\u0629",
+      "add_bos": false,
+      "sidecar": [
+        115953,
+        19113,
+        110356
+      ],
+      "embedded": [
+        115953,
+        19113,
+        110356
+      ],
+      "equal": true
+    },
+    {
+      "text": "\ud83d\udc69\u200d\ud83d\udcbb \ud83c\uddeb\ud83c\uddf7",
+      "add_bos": false,
+      "sidecar": [
+        9468,
+        239,
+        102,
+        102470,
+        93273,
+        119,
+        11410,
+        229,
+        104,
+        9468,
+        229,
+        115
+      ],
+      "embedded": [
+        9468,
+        239,
+        102,
+        102470,
+        93273,
+        119,
+        11410,
+        229,
+        104,
+        9468,
+        229,
+        115
+      ],
+      "equal": true
+    },
+    {
+      "text": "{\"key\": [1,2,-3.14]}",
+      "add_bos": false,
+      "sidecar": [
+        5018,
+        798,
+        794,
+        510,
+        16,
+        11,
+        17,
+        5106,
+        18,
+        13,
+        975,
+        14316
+      ],
+      "embedded": [
+        5018,
+        798,
+        794,
+        510,
+        16,
+        11,
+        17,
+        5106,
+        18,
+        13,
+        975,
+        14316
+      ],
+      "equal": true
+    },
+    {
+      "text": "x\u00a0y\u202fz",
+      "add_bos": false,
+      "sidecar": [
+        87,
+        4194,
+        88,
+        113012,
+        89
+      ],
+      "embedded": [
+        87,
+        4194,
+        88,
+        113012,
+        89
+      ],
+      "equal": true
+    },
+    {
+      "text": "<|begin_of_text|>hello<|eot_id|>",
+      "add_bos": false,
+      "sidecar": [
+        128000,
+        15339,
+        128009
+      ],
+      "embedded": [
+        128000,
+        15339,
+        128009
+      ],
+      "equal": true
+    },
+    {
+      "text": "A<|end_of_text|>B",
+      "add_bos": false,
+      "sidecar": [
+        32,
+        128001,
+        33
+      ],
+      "embedded": [
+        32,
+        128001,
+        33
+      ],
+      "equal": true
+    },
+    {
+      "text": "<|start_header_id|>user<|end_header_id|>\n\nhi",
+      "add_bos": false,
+      "sidecar": [
+        128006,
+        882,
+        128007,
+        271,
+        6151
+      ],
+      "embedded": [
+        128006,
+        882,
+        128007,
+        271,
+        6151
+      ],
+      "equal": true
+    }
+  ]
+}
