@@ -290,6 +290,22 @@ pub(super) struct ExpertCache {
     async_state: Option<async_cache::AsyncState>,
 }
 impl ExpertCache {
+    /// Pin only completed device groups. A miss does not submit a copy.
+    pub(super) fn ready_groups(
+        &self,
+        layer: usize,
+        selected: &[usize],
+    ) -> Vec<Option<Arc<ExpertGroup>>> {
+        selected
+            .iter()
+            .map(|&expert| {
+                self.entries
+                    .get(&(layer, expert))
+                    .map(|entry| Arc::clone(&entry.group))
+            })
+            .collect()
+    }
+
     pub(super) fn set_metrics(&mut self, metrics: Arc<super::moe_metrics::Model>) {
         // Production attaches before the first acquisition. This also permits
         // fixtures to attach to an existing cache and obtain truthful gauges.
