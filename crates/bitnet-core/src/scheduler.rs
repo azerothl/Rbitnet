@@ -161,7 +161,7 @@ pub struct ContinuousBatchScheduler {
     /// Max tokens (prefill chunk units + decode tokens) admitted per stall-free iteration.
     pub iteration_token_budget: usize,
     pub draft_path: DraftPath,
-    /// Multi-token prediction width (Atlas-style MTP). `1` disables MTP bursts.
+    /// Requested prediction width. Values greater than one require native MTP.
     pub mtp_k: u32,
     /// When true (`RBITNET_FUSED_MULTI_SEQ`), decode phase calls
     /// [`ModelExecutor::generate_decode_batch`] for the wave (CPU spike #46).
@@ -224,43 +224,21 @@ impl ContinuousBatchScheduler {
         executor: &dyn ModelExecutor,
         req: &InferenceRequest,
     ) -> Result<InferenceOutput> {
+        self.validate_mtp()?;
         if self.speculative_enabled {
             self.run_speculative(executor, req)
-        } else if self.mtp_k > 1 {
-            self.run_mtp_burst(executor, req)
         } else {
             executor.generate_output(&req.prompt, req.max_tokens, req.sampling)
         }
     }
 
-    fn run_mtp_burst(
-        &self,
-        executor: &dyn ModelExecutor,
-        req: &InferenceRequest,
-    ) -> Result<InferenceOutput> {
-        let first_burst = req.max_tokens.min(self.mtp_k);
-        crate::perf::record_scheduler_decode_wave(1);
-        let (mut text, mut phases_acc) =
-            executor.generate_with_timings(&req.prompt, first_burst, req.sampling)?;
-        let remaining = req.max_tokens.saturating_sub(phases_acc.completion_tokens);
-        if remaining > 0 && phases_acc.finish_reason != crate::timings::GenerationFinishReason::Stop
-        {
-            let tail_prompt = format!("{}{}", req.prompt, text);
-            let (tail, tail_phases) =
-                executor.generate_with_timings(&tail_prompt, remaining, req.sampling)?;
-            text.push_str(&tail);
-            phases_acc.finish_reason = tail_phases.finish_reason;
-            phases_acc.encode_ms = phases_acc.encode_ms.saturating_add(tail_phases.encode_ms);
-            phases_acc.prefill_ms = phases_acc.prefill_ms.saturating_add(tail_phases.prefill_ms);
-            phases_acc.decode_ms = phases_acc.decode_ms.saturating_add(tail_phases.decode_ms);
-            phases_acc.completion_tokens = phases_acc
-                .completion_tokens
-                .saturating_add(tail_phases.completion_tokens);
+    pub(crate) fn validate_mtp(&self) -> Result<()> {
+        if self.mtp_k > 1 {
+            return Err(crate::error::BitNetError::NotImplemented(
+                "RBITNET_MTP_K > 1 requires a native MTP head; unset RBITNET_MTP_K or set it to 1",
+            ));
         }
-        Ok(InferenceOutput {
-            text,
-            stats: InferenceStats::from_phases(phases_acc, false),
-        })
+        Ok(())
     }
 
     pub fn run_streaming(
@@ -269,6 +247,7 @@ impl ContinuousBatchScheduler {
         req: &InferenceRequest,
         on_event: &mut (dyn FnMut(StreamEvent) -> Result<()> + Send),
     ) -> Result<()> {
+        self.validate_mtp()?;
         executor.generate_streaming(&req.prompt, req.max_tokens, req.sampling, on_event)
     }
 
@@ -283,6 +262,7 @@ impl ContinuousBatchScheduler {
         executor: &dyn ModelExecutor,
         batch: &InferenceBatch,
     ) -> Result<Vec<(u64, InferenceOutput)>> {
+        self.validate_mtp()?;
         if self.enabled && batch.requests.len() > 1 {
             return self.run_batch_waves(executor, batch);
         }
@@ -322,6 +302,7 @@ impl ContinuousBatchScheduler {
         executor: &dyn ModelExecutor,
         batch: &InferenceBatch,
     ) -> Result<Vec<(u64, InferenceOutput)>> {
+        self.validate_mtp()?;
         crate::perf::record_scheduler_batch(batch.requests.len());
         let mut queue = PrefillDecodeQueue::from_batch(batch);
         let chunk = self.prefill_chunk_tokens.max(1);

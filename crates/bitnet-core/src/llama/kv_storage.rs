@@ -198,6 +198,54 @@ impl KvCache {
         }
     }
 
+    fn write_row(&mut self, layer: usize, pos: usize, k: &[f32], v: &[f32], stride: usize) {
+        let off = pos * stride;
+        self.k[layer][off..off + stride].copy_from_slice(k);
+        self.v[layer][off..off + stride].copy_from_slice(v);
+        let head_dim = self.head_dim;
+        if head_dim > 0 && pos < self.max_seq {
+            for h in 0..self.n_kv {
+                let src = h * head_dim;
+                let dst = (h * self.max_seq + pos) * head_dim;
+                let k_head = &k[src..src + head_dim];
+                let v_head = &v[src..src + head_dim];
+                self.k_major[layer][dst..dst + head_dim].copy_from_slice(k_head);
+                self.v_major[layer][dst..dst + head_dim].copy_from_slice(v_head);
+                pack_f32_to_f16(&mut self.k_f16[layer][dst..dst + head_dim], k_head);
+                pack_f32_to_f16(&mut self.v_f16[layer][dst..dst + head_dim], v_head);
+            }
+        }
+    }
+
+    pub(crate) fn restore_prefix_rows(
+        &mut self,
+        keys: &[Vec<f32>],
+        values: &[Vec<f32>],
+        tokens: usize,
+    ) -> bool {
+        let stride = self.n_kv * self.head_dim;
+        if stride == 0 || tokens > self.max_seq || keys.len() != self.k.len()
+            || values.len() != self.v.len()
+        {
+            return false;
+        }
+        let elements = tokens * stride;
+        if keys.iter().chain(values).any(|row| row.len() < elements) {
+            return false;
+        }
+        for attention in self.cuda_attention.iter_mut().flatten() {
+            attention.clear();
+        }
+        for (layer, (k, v)) in keys.iter().zip(values).enumerate() {
+            for (pos, (k, v)) in k[..elements].chunks_exact(stride)
+                .zip(v[..elements].chunks_exact(stride)).enumerate()
+            {
+                self.write_row(layer, pos, k, v, stride);
+            }
+        }
+        true
+    }
+
     #[cfg(test)]
     pub(crate) fn rebuild_f16_major(&mut self) {
         for (src, dst) in self.k_major.iter().zip(self.k_f16.iter_mut()) {
@@ -844,28 +892,7 @@ impl KvStorage {
     ) -> Result<()> {
         match self {
             Self::Dense(kv) => {
-                let off = pos * stride;
-                kv.k[layer][off..off + stride].copy_from_slice(k);
-                kv.v[layer][off..off + stride].copy_from_slice(v);
-                let head_dim = kv.head_dim;
-                if head_dim > 0 && kv.n_kv > 0 && pos < kv.max_seq {
-                    for h in 0..kv.n_kv {
-                        let src = h * head_dim;
-                        let dst = (h * kv.max_seq + pos) * head_dim;
-                        kv.k_major[layer][dst..dst + head_dim]
-                            .copy_from_slice(&k[src..src + head_dim]);
-                        kv.v_major[layer][dst..dst + head_dim]
-                            .copy_from_slice(&v[src..src + head_dim]);
-                        pack_f32_to_f16(
-                            &mut kv.k_f16[layer][dst..dst + head_dim],
-                            &k[src..src + head_dim],
-                        );
-                        pack_f32_to_f16(
-                            &mut kv.v_f16[layer][dst..dst + head_dim],
-                            &v[src..src + head_dim],
-                        );
-                    }
-                }
+                kv.write_row(layer, pos, k, v, stride);
                 crate::perf::record_kv_write(
                     2usize
                         .saturating_mul(stride)
@@ -1335,6 +1362,36 @@ fn dequant4(v: i8) -> i8 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dense_prefix_restores_compact_rows_and_both_attention_layouts() {
+        use crate::prefix_kv_exec::{restore_dense_kv, snapshot_dense_kv};
+        let cfg = LlamaConfig {
+            n_vocab: 16, n_embd: 8, n_layer: 1, n_head: 2, n_kv: 2,
+            head_dim: 4, rope_rot_dims: 4, n_ff: 16, max_seq: 8, norm_eps: 1e-5,
+            rope_theta: 10_000.0, rope_neox: false, sliding_window: None,
+        };
+        let stride = cfg.n_kv * cfg.head_dim;
+        let mut original = KvStorage::new_dense(&cfg);
+        for pos in 0..3 {
+            let k: Vec<_> = (0..stride).map(|i| (8 * pos + i + 1) as f32 * 0.125).collect();
+            let v: Vec<_> = k.iter().map(|x| -*x).collect();
+            original.write_layer_kv(0, pos, &k, &v, stride).unwrap();
+        }
+        let snap = snapshot_dense_kv(&original, 3).unwrap();
+        assert_eq!(snap.k[0].len(), 3 * stride);
+        let mut restored = KvStorage::new_dense(&cfg);
+        assert!(restore_dense_kv(&mut restored, &snap));
+        let (KvStorage::Dense(src), KvStorage::Dense(dst)) = (original, restored) else {
+            unreachable!();
+        };
+        assert_eq!(src.k, dst.k);
+        assert_eq!(src.v, dst.v);
+        assert_eq!(src.k_major, dst.k_major);
+        assert_eq!(src.v_major, dst.v_major);
+        assert_eq!(src.k_f16, dst.k_f16);
+        assert_eq!(src.v_f16, dst.v_f16);
+    }
 
     #[test]
     fn q8_roundtrip_preserves_row_shape() {

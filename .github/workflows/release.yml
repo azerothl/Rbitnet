@@ -74,6 +74,44 @@ jobs:
           Compress-Archive -Path "target/release/rbitnet-server.exe","target/release/rbitnet.exe","target/release/rbitnet-runner.exe","target/release/rbitnet-proxy.exe","target/release/compatible_models.json" -DestinationPath "${name}.zip" -Force
           Get-ChildItem "${name}.zip"
 
+      - name: Smoke release archive outside the checkout (Unix)
+        if: matrix.package == 'unix'
+        shell: bash
+        run: |
+          set -euo pipefail
+          archives=(rbitnet-server-*.tar.gz)
+          test "${#archives[@]}" -eq 1
+          temp="$(mktemp -d)"
+          trap 'rm -rf -- "$temp"' EXIT
+          tar -xzf "${archives[0]}" -C "$temp"
+          cd "$temp"
+          ./rbitnet --version
+          ./rbitnet-server --version
+          ./rbitnet quickstart bitnet:2b --no-download > quickstart.txt
+          grep -F 'ggml-model-i2_s.gguf' quickstart.txt
+
+      - name: Smoke release archive outside the checkout (Windows)
+        if: matrix.package == 'windows'
+        shell: pwsh
+        run: |
+          $archives = @(Get-ChildItem -Filter 'rbitnet-server-*.zip' -File)
+          if ($archives.Count -ne 1) { throw 'Expected one release archive' }
+          $temp = Join-Path $env:RUNNER_TEMP ("rbitnet-smoke-" + [guid]::NewGuid())
+          Expand-Archive -LiteralPath $archives[0].FullName -DestinationPath $temp
+          Push-Location $temp
+          try {
+            & .\rbitnet.exe --version
+            if ($LASTEXITCODE -ne 0) { throw 'rbitnet --version failed' }
+            & .\rbitnet-server.exe --version
+            if ($LASTEXITCODE -ne 0) { throw 'rbitnet-server --version failed' }
+            $quickstart = & .\rbitnet.exe quickstart bitnet:2b --no-download
+            if ($LASTEXITCODE -ne 0 -or ($quickstart -join "`n") -notmatch 'ggml-model-i2_s\.gguf') {
+              throw "Offline BitNet quickstart failed: $quickstart"
+            }
+          } finally {
+            Pop-Location
+          }
+
       - name: Upload artifact (Unix)
         if: matrix.package == 'unix'
         uses: actions/upload-artifact@v4
