@@ -25,9 +25,10 @@ No run started after three consecutive readings at or below 2%.
 | Packed I2_S, second run | 9,596 ms | 1,471 ms | 88,410 | 281,295,360 / 1,151,047,680 |
 | Packed I2_S, batched, second run | 4,177 ms | 1,431 ms | 6,510 | 281,950,560 / 1,151,047,680 |
 
-Every row produced the same 32 greedy tokens as CPU, using the same
-prompt. Batched packed I2_S meets the #198 target against the original
-CUDA control and against both packed controls: prefill improved by 2.22×
+Every mode produced identical greedy text and generated 32 tokens, like
+the CPU control on the same prompt. Batched packed I2_S meets the #198
+target against the original CUDA control and against both packed controls.
+Prefill improved by 2.22×
 and 2.30× in the paired runs, GEMVs fell 13.58× and neither pair showed a
 decode regression. Transfers held steady within 0.3%. The dense batch also
 reduced launches and prefill time. It moved nearly twice as many bytes
@@ -188,4 +189,7 @@ requests, median weight uploads attributed to the expert cache rose from
 1.39 GB to 8.40 GB. The mixed-branch trace does not cover the separate
 full-cache admissions in that request. The earlier cache-policy control
 reported 95.86 GB of total GPU uploads versus 8.59 GB for the prototype.
+On two separate short prompts, JSON and SSE returned equal text, token
+counts and finish reasons. Canceling a stream after its first content
+frame preserved the next request's output.
 The prototype remains under review in [#226](https://github.com/azerothl/Rbitnet/pull/226).
