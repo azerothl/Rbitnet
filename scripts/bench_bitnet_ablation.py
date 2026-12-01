@@ -24,6 +24,9 @@ METRICS = (
     "rbitnet_core_prefix_cache_hits_total",
     "rbitnet_core_q4k_pool_ns_total",
     "rbitnet_core_q4k_pool_outside_work_ns_total",
+    "rbitnet_core_q4k_pool_dispatch_ns_total",
+    "rbitnet_core_q4k_pool_return_ns_total",
+    "rbitnet_core_q4k_pool_assembly_ns_total",
 )
 
 VARIANTS = {

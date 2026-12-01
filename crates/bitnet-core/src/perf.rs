@@ -12,6 +12,9 @@ pub struct PerfSnapshot {
     pub quant_matvec_ns: u64,
     pub q4k_pool_ns: u64,
     pub q4k_pool_outside_work_ns: u64,
+    pub q4k_pool_dispatch_ns: u64,
+    pub q4k_pool_return_ns: u64,
+    pub q4k_pool_assembly_ns: u64,
     pub gpu_upload_bytes: u64,
     pub gpu_download_bytes: u64,
     pub gpu_gemv_calls: u64,
@@ -81,6 +84,9 @@ struct PerfCounters {
     quant_matvec_ns: AtomicU64,
     q4k_pool_ns: AtomicU64,
     q4k_pool_outside_work_ns: AtomicU64,
+    q4k_pool_dispatch_ns: AtomicU64,
+    q4k_pool_return_ns: AtomicU64,
+    q4k_pool_assembly_ns: AtomicU64,
     gpu_upload_bytes: AtomicU64,
     gpu_download_bytes: AtomicU64,
     gpu_gemv_calls: AtomicU64,
@@ -261,10 +267,18 @@ pub(crate) fn record_gpu_verification(tokens: usize, gemm_calls: u64) {
     p.gpu_quant_gemm_calls
         .fetch_add(gemm_calls, Ordering::Relaxed);
 }
-pub(crate) fn record_q4k_pool(total_ns: u64, outside_work_ns: u64) {
+pub(crate) fn record_q4k_pool(total_ns: u64, dispatch_ns: u64, return_ns: u64) {
     let p = perf();
     p.q4k_pool_ns.fetch_add(total_ns, Ordering::Relaxed);
-    p.q4k_pool_outside_work_ns.fetch_add(outside_work_ns, Ordering::Relaxed);
+    p.q4k_pool_outside_work_ns
+        .fetch_add(dispatch_ns + return_ns, Ordering::Relaxed);
+    p.q4k_pool_dispatch_ns
+        .fetch_add(dispatch_ns, Ordering::Relaxed);
+    p.q4k_pool_return_ns.fetch_add(return_ns, Ordering::Relaxed);
+}
+
+pub(crate) fn record_q4k_pool_assembly(ns: u64) {
+    perf().q4k_pool_assembly_ns.fetch_add(ns, Ordering::Relaxed);
 }
 
 pub(crate) fn record_speculative_cost(draft_ns: u64, verify_ns: u64, rollback: bool) {
@@ -438,6 +452,9 @@ pub fn snapshot() -> PerfSnapshot {
         quant_matvec_ns: p.quant_matvec_ns.load(Ordering::Relaxed),
         q4k_pool_ns: p.q4k_pool_ns.load(Ordering::Relaxed),
         q4k_pool_outside_work_ns: p.q4k_pool_outside_work_ns.load(Ordering::Relaxed),
+        q4k_pool_dispatch_ns: p.q4k_pool_dispatch_ns.load(Ordering::Relaxed),
+        q4k_pool_return_ns: p.q4k_pool_return_ns.load(Ordering::Relaxed),
+        q4k_pool_assembly_ns: p.q4k_pool_assembly_ns.load(Ordering::Relaxed),
         gpu_upload_bytes: p.gpu_upload_bytes.load(Ordering::Relaxed),
         gpu_download_bytes: p.gpu_download_bytes.load(Ordering::Relaxed),
         gpu_gemv_calls: p.gpu_gemv_calls.load(Ordering::Relaxed),
@@ -706,6 +723,21 @@ pub fn prometheus_text() -> String {
         "rbitnet_core_q4k_pool_outside_work_ns_total",
         "Pool time before the first Q4_K work band starts and after the last finishes",
         snap.q4k_pool_outside_work_ns
+    );
+    counter!(
+        "rbitnet_core_q4k_pool_dispatch_ns_total",
+        "Time from pool submission to the first original Q4_K work band",
+        snap.q4k_pool_dispatch_ns
+    );
+    counter!(
+        "rbitnet_core_q4k_pool_return_ns_total",
+        "Time from the last original Q4_K work band finishing to returning from the pool",
+        snap.q4k_pool_return_ns
+    );
+    counter!(
+        "rbitnet_core_q4k_pool_assembly_ns_total",
+        "Time to order and assemble output bands after the original Q4_K pool returns",
+        snap.q4k_pool_assembly_ns
     );
     counter!(
         "rbitnet_core_gpu_upload_bytes_total",

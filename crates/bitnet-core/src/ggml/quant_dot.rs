@@ -3077,11 +3077,13 @@ fn matvec_rows_parallel_original(
         });
     if let Some(t) = submitted {
         let total_ns = t.elapsed().as_nanos() as u64;
-        let active_ns = last_work
+        let dispatch_ns = first_work.load(Ordering::Relaxed).min(total_ns);
+        let last_work_ns = last_work
             .load(Ordering::Relaxed)
-            .saturating_sub(first_work.load(Ordering::Relaxed));
-        crate::perf::record_q4k_pool(total_ns, total_ns.saturating_sub(active_ns));
+            .clamp(dispatch_ns, total_ns);
+        crate::perf::record_q4k_pool(total_ns, dispatch_ns, total_ns - last_work_ns);
     }
+    let assembly_started = profile.then(Instant::now);
     let mut rows = Vec::with_capacity(chunk_results.len());
     for r in chunk_results {
         rows.push(r?);
@@ -3090,6 +3092,9 @@ fn matvec_rows_parallel_original(
     let mut y = vec![0.0f32; ne1];
     for (start, chunk) in rows {
         y[start..start + chunk.len()].copy_from_slice(&chunk);
+    }
+    if let Some(t) = assembly_started {
+        crate::perf::record_q4k_pool_assembly(t.elapsed().as_nanos() as u64);
     }
     apply_i2s_scale(ty, payload, row_bytes, ne1, &mut y)?;
     Ok(y)
