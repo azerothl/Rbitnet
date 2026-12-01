@@ -6,12 +6,17 @@ on:
   push:
     tags:
       - "v*"
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      - .github/workflows/installer-smoke.yml
 
 permissions:
-  contents: write
+  contents: read
 
 env:
   CARGO_TERM_COLOR: always
+  PACKAGE_TAG: ${{ github.event_name == 'pull_request' && 'v0.0.0-preview' || github.ref_name }}
 
 jobs:
   build:
@@ -54,9 +59,9 @@ jobs:
           cd target/release
           ARCH="$(uname -m)"
           if [[ "${{ runner.os }}" == "Linux" ]]; then
-            NAME="rbitnet-server-${{ github.ref_name }}-linux-${ARCH}"
+            NAME="rbitnet-server-${PACKAGE_TAG}-linux-${ARCH}"
           else
-            NAME="rbitnet-server-${{ github.ref_name }}-macos-${ARCH}"
+            NAME="rbitnet-server-${PACKAGE_TAG}-macos-${ARCH}"
           fi
           cp ../../data/compatible_models.json compatible_models.json
           tar czvf "../../${NAME}.tar.gz" rbitnet-server rbitnet rbitnet-runner rbitnet-proxy compatible_models.json
@@ -69,7 +74,7 @@ jobs:
         run: |
           $arch = $env:PROCESSOR_ARCHITECTURE.ToLower()
           if ($arch -eq "amd64") { $arch = "x86_64" }
-          $name = "rbitnet-server-${{ github.ref_name }}-windows-${arch}"
+          $name = "rbitnet-server-$env:PACKAGE_TAG-windows-${arch}"
           Copy-Item "data/compatible_models.json" "target/release/compatible_models.json"
           Compress-Archive -Path "target/release/rbitnet-server.exe","target/release/rbitnet.exe","target/release/rbitnet-runner.exe","target/release/rbitnet-proxy.exe","target/release/compatible_models.json" -DestinationPath "${name}.zip" -Force
           Get-ChildItem "${name}.zip"
@@ -129,6 +134,9 @@ jobs:
           if-no-files-found: error
 
   publish:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    permissions:
+      contents: write
     needs: build
     runs-on: ubuntu-latest
     steps:
@@ -152,3 +160,9 @@ jobs:
           generate_release_notes: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  verify-published-installers:
+    needs: publish
+    uses: ./.github/workflows/installer-smoke.yml
+    with:
+      release_tag: ${{ github.ref_name }}

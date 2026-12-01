@@ -1,0 +1,105 @@
+name: Published installer smoke
+
+on:
+  workflow_call:
+    inputs:
+      release_tag:
+        type: string
+        required: true
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Published tag, for example v0.2.1
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+env:
+  RELEASE_VERSION: ${{ inputs.release_tag }}
+
+jobs:
+  install:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-22.04, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install, upgrade and uninstall (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $installer = Join-Path $env:GITHUB_WORKSPACE 'scripts/install.ps1'
+          $prefix = Join-Path $env:LOCALAPPDATA 'Rbitnet'
+          $pathBefore = [Environment]::GetEnvironmentVariable('Path', 'User')
+          function Update-TestPath {
+              $env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' +
+                  [Environment]::GetEnvironmentVariable('Path', 'User')
+          }
+          Push-Location $env:RUNNER_TEMP
+          try {
+              & $installer -Version $env:RELEASE_VERSION
+              Update-TestPath
+              $cli = Get-Command rbitnet -ErrorAction Stop
+              if ($cli.Source -ne (Join-Path $prefix 'rbitnet.exe')) { throw 'Unexpected CLI on PATH' }
+              rbitnet --version
+              if ($LASTEXITCODE -ne 0) { throw 'CLI version check failed' }
+              rbitnet-server --version
+              if ($LASTEXITCODE -ne 0) { throw 'Server version check failed' }
+              $quickstart = rbitnet quickstart bitnet:2b --no-download
+              if ($LASTEXITCODE -ne 0 -or ($quickstart -join "`n") -notmatch 'ggml-model-i2_s\.gguf') {
+                  throw "BitNet quickstart failed: $quickstart"
+              }
+              $fixture = Join-Path $prefix 'user-notes.txt'
+              Set-Content -LiteralPath $fixture -Value 'keep me'
+              & $installer -Version $env:RELEASE_VERSION
+              Update-TestPath
+              rbitnet-server --version
+              if ($LASTEXITCODE -ne 0) { throw 'Server did not survive reinstall' }
+              & $installer -Uninstall
+              Update-TestPath
+              if (Get-Command rbitnet -ErrorAction SilentlyContinue) { throw 'CLI remained on PATH' }
+              if ((Get-Content -LiteralPath $fixture -Raw).Trim() -ne 'keep me') { throw 'User file was lost' }
+              $left = @(Get-ChildItem -LiteralPath $prefix -Force | Select-Object -ExpandProperty Name)
+              if ($left.Count -ne 1 -or $left[0] -ne 'user-notes.txt') { throw "Files remain: $left" }
+          } finally {
+              [Environment]::SetEnvironmentVariable('Path', $pathBefore, 'User')
+              Pop-Location
+          }
+
+      - name: Install, upgrade and uninstall (Unix)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          installer="$GITHUB_WORKSPACE/scripts/install.sh"
+          prefix="$HOME/.local/share/rbitnet"
+          cd "$RUNNER_TEMP"
+          if [[ "$RUNNER_OS" == 'macOS' ]]; then
+            shell_for_path=(zsh -lc)
+          else
+            shell_for_path=(bash -ic)
+          fi
+          export RBITNET_SMOKE_PREFIX="$prefix"
+          sh "$installer" --version "$RELEASE_VERSION"
+          "${shell_for_path[@]}" '
+            set -e
+            test "$(command -v rbitnet)" = "$RBITNET_SMOKE_PREFIX/rbitnet"
+            rbitnet --version
+            rbitnet-server --version
+            quickstart="$(rbitnet quickstart bitnet:2b --no-download)"
+            printf "%s\n" "$quickstart" | grep -F "ggml-model-i2_s.gguf"
+          '
+          printf 'keep me\n' >"$prefix/user-notes.txt"
+          sh "$installer" --version "$RELEASE_VERSION"
+          "${shell_for_path[@]}" 'rbitnet-server --version'
+          sh "$installer" --uninstall
+          "${shell_for_path[@]}" '! command -v rbitnet'
+          test "$(cat "$prefix/user-notes.txt")" = 'keep me'
+          test "$(ls -A "$prefix")" = 'user-notes.txt'
