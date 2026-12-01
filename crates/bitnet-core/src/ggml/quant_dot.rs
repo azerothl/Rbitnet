@@ -3294,11 +3294,20 @@ pub(crate) fn cuda_quant_library_identity() -> Option<[u8; 32]> {
 pub(crate) fn load_cuda_quant_library() -> Option<&'static Library> {
     CUDA_QUANT_LIBRARY
         .get_or_init(|| {
-            let mut candidates: Vec<String> = Vec::new();
+            let mut candidates = Vec::new();
             if let Ok(explicit) = std::env::var("RBITNET_CUDA_QUANT_LIB") {
                 let trimmed = explicit.trim();
                 if !trimmed.is_empty() {
-                    candidates.push(trimmed.to_string());
+                    candidates.push((std::path::PathBuf::from(trimmed), false));
+                }
+            }
+            #[cfg(windows)]
+            if let Ok(exe) = std::env::current_exe() {
+                if let Some(dir) = exe.parent() {
+                    let bundled = dir.join("cuda").join("rbitnet_cuda_quant64.dll");
+                    if bundled.is_file() {
+                        candidates.push((bundled, true));
+                    }
                 }
             }
             for path in [
@@ -3311,25 +3320,59 @@ pub(crate) fn load_cuda_quant_library() -> Option<&'static Library> {
                 "native/cuda_quant/build/librbitnet_cuda_quant.so",
                 "native/cuda_quant/build/librbitnet_cuda_quant.dylib",
             ] {
-                candidates.push(path.to_string());
+                candidates.push((std::path::PathBuf::from(path), false));
             }
-            for path in candidates {
+            for (path, bundled) in candidates {
                 use sha2::Digest;
-                let identity = std::fs::read(&path)
-                    .ok()
-                    .map(|bytes| sha2::Sha256::digest(&bytes).into());
-                if let Ok(lib) = unsafe { Library::new(path.as_str()) } {
-                    tracing::info!(path = %path, "loaded librbitnet_cuda_quant");
-                    return Some(LoadedCudaLibrary {
-                        library: lib,
-                        identity,
-                    });
+                match open_cuda_quant_library(&path, bundled) {
+                    Ok(lib) => {
+                        if bundled {
+                            let version = unsafe {
+                                lib.get::<unsafe extern "C" fn() -> u32>(b"rbitnet_cuda_quant_abi_version\0")
+                                    .map(|function| function())
+                            };
+                            if !matches!(version, Ok(1)) {
+                                tracing::warn!(path = %path.display(), "bundled CUDA library ABI is incompatible; expected version 1");
+                                continue;
+                            }
+                        }
+                        tracing::info!(path = %path.display(), "loaded librbitnet_cuda_quant");
+                        let identity = std::fs::read(&path)
+                            .ok()
+                            .map(|bytes| sha2::Sha256::digest(&bytes).into());
+                        return Some(LoadedCudaLibrary { library: lib, identity });
+                    }
+                    Err(error) if bundled || path.is_file() => {
+                        tracing::warn!(path = %path.display(), %error, "could not load CUDA kernels; check the runtime dependencies");
+                    }
+                    Err(_) => {}
                 }
             }
             None
         })
         .as_ref()
         .map(|loaded| &loaded.library)
+}
+
+fn open_cuda_quant_library(
+    path: &std::path::Path,
+    _bundled: bool,
+) -> std::result::Result<Library, libloading::Error> {
+    #[cfg(windows)]
+    if _bundled {
+        use libloading::os::windows::{
+            Library as WindowsLibrary, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR,
+            LOAD_LIBRARY_SEARCH_DEFAULT_DIRS,
+        };
+        return unsafe {
+            WindowsLibrary::load_with_flags(
+                path,
+                LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS,
+            )
+        }
+        .map(Library::from);
+    }
+    unsafe { Library::new(path) }
 }
 
 pub(crate) fn matvec_device_quant_batch_optional(
