@@ -393,7 +393,9 @@ static int llama_prefill_impl(void *context,const float *embeddings,unsigned pos
     }
     auto &p=r->block->p;
     const size_t q4k_elements=size_t(c.embd)*std::max(c.embd,c.ffn);
-    const bool q4k_cublas=r->q4k_cublas_prefill && !all && count>=64
+    // At 64 tokens the measured dequantization and cuBLAS overheads exceed
+    // the fused projection cost on both reference models.
+    const bool q4k_cublas=r->q4k_cublas_prefill && !all && count==LlamaBlock::capacity
         && r->block->prepare_q4k_workspace(q4k_elements,r->stream);
     r->q4k_cublas_calls=0;
     if(r->split_kv && !r->block_attention_scratch && !r->alloc(r->block_attention_scratch,r->attention_scratch_size*LlamaBlock::capacity))return 3;

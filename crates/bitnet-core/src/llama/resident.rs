@@ -954,9 +954,11 @@ mod tests {
     use super::*;
     #[test]
     fn optional_real_tensor_prefill_teacher_forcing_matches_simt() {
-        if std::env::var("RBITNET_CUDA_TENSOR_TEST").as_deref() != Ok("1") {
-            return;
-        }
+        let cublas = match std::env::var("RBITNET_CUDA_TENSOR_TEST").as_deref() {
+            Ok("1") => false,
+            Ok("cublas") => true,
+            _ => return,
+        };
         let gguf = std::env::var("RBITNET_TEST_GGUF").expect("real GGUF required");
         let tokenizer = tokenizers::Tokenizer::from_file(
             std::env::var("RBITNET_TOKENIZER").expect("tokenizer required"),
@@ -970,10 +972,12 @@ mod tests {
                 .unwrap();
         std::env::set_var("RBITNET_CUDA_PREFILL", "1");
         std::env::set_var("RBITNET_CUDA_PREFILL_TF32X3", "0");
+        std::env::set_var("RBITNET_CUDA_PREFILL_Q4K_CUBLAS", "0");
         let mut reference = Resident::new(&model).unwrap();
         std::env::set_var("RBITNET_CUDA_PREFILL_TF32X3", "1");
+        std::env::set_var("RBITNET_CUDA_PREFILL_Q4K_CUBLAS", if cublas { "1" } else { "0" });
         let mut tensor = Resident::new(&model).unwrap();
-        let before = crate::perf::snapshot().gpu_tensor_gemm_calls;
+        let before = crate::perf::snapshot();
         let mut checked = 0;
         let mut worst_kl: f64 = 0.0;
         let mut worst_nll_delta: f64 = 0.0;
@@ -983,7 +987,7 @@ mod tests {
         ] {
             let prompt=format!("<|begin_of_text|><|start_header_id|>user<|end_header_id|>\n\n{}<|eot_id|><|start_header_id|>assistant<|end_header_id|>\n\n",content.repeat(20));
             let ids=tokenizer.encode(prompt,false).unwrap();let ids=ids.get_ids();
-            for count in [63,64,129,257] {
+            for count in [63, 64, 127, 128, 129, 257] {
                 let (mut expected,_)=reference.prefill(&model,&ids[..count],0,false).unwrap();
                 let (mut actual,_)=tensor.prefill(&model,&ids[..count],0,false).unwrap();
                 for pos in count..count+6 {
@@ -999,7 +1003,12 @@ mod tests {
                     assert!(kl.is_finite() && kl<=1e-5 && nll_delta<=1e-3,"count={count} pos={pos} KL={kl} NLL delta={nll_delta}");
                     let max_id=|x:&[f32]|x.iter().enumerate().max_by(|a,b|a.1.total_cmp(b.1)).unwrap().0;
                     assert_eq!(max_id(&actual),max_id(&expected));
-                    for (&a,&b) in actual.iter().zip(&expected) {assert!(a.is_finite() && (a-b).abs()<=0.003*(1.0+b.abs()));}
+                    for (token, (&a, &b)) in actual.iter().zip(&expected).enumerate() {
+                        assert!(
+                            a.is_finite() && (a - b).abs() <= 0.003 * (1.0 + b.abs()),
+                            "count={count} pos={pos} token={token} actual={a} reference={b}"
+                        );
+                    }
                     checked+=1;
                     if pos+1<count+6 {
                         expected=reference.forward(&model,ids[pos],pos,true).unwrap();
@@ -1008,7 +1017,11 @@ mod tests {
                 }
             }
         }
-        assert!(crate::perf::snapshot().gpu_tensor_gemm_calls > before);
+        let after = crate::perf::snapshot();
+        assert!(after.gpu_tensor_gemm_calls > before.gpu_tensor_gemm_calls);
+        if cublas {
+            assert!(after.gpu_llama_q4k_cublas_calls > before.gpu_llama_q4k_cublas_calls);
+        }
         eprintln!("Teacher-forced positions={checked}, worst KL={worst_kl:.3e}, worst abs NLL delta={worst_nll_delta:.3e}; argmax and logits within tolerance");
     }
     #[test]
