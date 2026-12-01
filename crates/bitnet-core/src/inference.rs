@@ -122,6 +122,8 @@ fn validate_model_path_for_gguf(p: &Path) -> Result<()> {
 impl Engine {
     /// Load from env: optional GGUF path, optional toy LM.
     pub fn from_env() -> Result<Self> {
+        let scheduler = ContinuousBatchScheduler::from_env();
+        scheduler.validate_mtp()?;
         let load_start = Instant::now();
         let model_path = model_path_from_env();
         let tokenizer_dir =
@@ -155,7 +157,6 @@ impl Engine {
         } else {
             BackendKind::from_env_for_architecture(&model_family)
         };
-        let scheduler = ContinuousBatchScheduler::from_env();
         let prefix_cache_enabled = matches!(
             std::env::var("RBITNET_PREFIX_CACHE").as_deref(),
             Ok("1") | Ok("true") | Ok("yes")
@@ -198,6 +199,8 @@ impl Engine {
 
     /// Load and parse a GGUF path.
     pub fn load_path(path: &Path) -> Result<Self> {
+        let scheduler = ContinuousBatchScheduler::from_env();
+        scheduler.validate_mtp()?;
         let load_start = Instant::now();
         let gguf = Arc::new(GgufArchive::mmap_path(path)?);
         check_load_memory_budget(gguf.as_ref())?;
@@ -221,7 +224,7 @@ impl Engine {
                 stub: false,
                 backend_kind,
                 model_family,
-                scheduler: ContinuousBatchScheduler::from_env(),
+                scheduler,
                 prefix_cache_enabled: false,
                 prefix_cache_max_entries: 0,
                 prefix_cache: Mutex::new(Vec::new()),
@@ -244,6 +247,8 @@ impl Engine {
         tokenizer_override: Option<&Path>,
         architecture_override: Option<&str>,
     ) -> Result<Self> {
+        let scheduler = ContinuousBatchScheduler::from_env();
+        scheduler.validate_mtp()?;
         let load_start = Instant::now();
         validate_model_path_for_gguf(path)?;
         if let Some(t) = tokenizer_override {
@@ -271,7 +276,7 @@ impl Engine {
                 stub: false,
                 backend_kind,
                 model_family,
-                scheduler: ContinuousBatchScheduler::from_env(),
+                scheduler,
                 prefix_cache_enabled: false,
                 prefix_cache_max_entries: 0,
                 prefix_cache: Mutex::new(Vec::new()),

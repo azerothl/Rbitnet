@@ -1,0 +1,504 @@
+{
+  "model": "Llama-3.2-1B-Instruct-Q4_K_M.gguf",
+  "model_sha256": "3f5a22426976ab26cfe84dba63c1d08391717abb1af893e10f1b2968d862dcc1",
+  "sidecar_sha256": "6b9e4e7fb171f92fd137b777cc2714bf87d11576700a1dcd7a399e7bbe39537b",
+  "llama_cpp": "0.6.0-dev b11429 d81235049",
+  "rows": [
+    {
+      "text": "The inventory.",
+      "add_bos": true,
+      "gguf": [
+        128000,
+        791,
+        15808,
+        13
+      ],
+      "sidecar": [
+        128000,
+        791,
+        15808,
+        13
+      ],
+      "equal": true
+    },
+    {
+      "text": " The inventory.",
+      "add_bos": true,
+      "gguf": [
+        128000,
+        578,
+        15808,
+        13
+      ],
+      "sidecar": [
+        128000,
+        578,
+        15808,
+        13
+      ],
+      "equal": true
+    },
+    {
+      "text": "  leading\tand trailing  ",
+      "add_bos": true,
+      "gguf": [
+        128000,
+        220,
+        6522,
+        53577,
+        28848,
+        256
+      ],
+      "sidecar": [
+        128000,
+        220,
+        6522,
+        53577,
+        28848,
+        256
+      ],
+      "equal": true
+    },
+    {
+      "text": "bonjour\r\n\u00e0 tous",
+      "add_bos": true,
+      "gguf": [
+        128000,
+        6098,
+        30362,
+        319,
+        6496,
+        26725
+      ],
+      "sidecar": [
+        128000,
+        6098,
+        30362,
+        319,
+        6496,
+        26725
+      ],
+      "equal": true
+    },
+    {
+      "text": "caf\u00e9 / cafe\u0301",
+      "add_bos": true,
+      "gguf": [
+        128000,
+        936,
+        59958,
+        611,
+        42030,
+        54939
+      ],
+      "sidecar": [
+        128000,
+        936,
+        59958,
+        611,
+        42030,
+        54939
+      ],
+      "equal": true
+    },
+    {
+      "text": "\u6f22\u5b57 \u0627\u0644\u0639\u0631\u0628\u064a\u0629",
+      "add_bos": true,
+      "gguf": [
+        128000,
+        115953,
+        19113,
+        110356
+      ],
+      "sidecar": [
+        128000,
+        115953,
+        19113,
+        110356
+      ],
+      "equal": true
+    },
+    {
+      "text": "\ud83d\udc69\u200d\ud83d\udcbb \ud83c\uddeb\ud83c\uddf7",
+      "add_bos": true,
+      "gguf": [
+        128000,
+        9468,
+        239,
+        102,
+        102470,
+        93273,
+        119,
+        11410,
+        229,
+        104,
+        9468,
+        229,
+        115
+      ],
+      "sidecar": [
+        128000,
+        9468,
+        239,
+        102,
+        102470,
+        93273,
+        119,
+        11410,
+        229,
+        104,
+        9468,
+        229,
+        115
+      ],
+      "equal": true
+    },
+    {
+      "text": "{\"key\": [1,2,-3.14]}",
+      "add_bos": true,
+      "gguf": [
+        128000,
+        5018,
+        798,
+        794,
+        510,
+        16,
+        11,
+        17,
+        5106,
+        18,
+        13,
+        975,
+        14316
+      ],
+      "sidecar": [
+        128000,
+        5018,
+        798,
+        794,
+        510,
+        16,
+        11,
+        17,
+        5106,
+        18,
+        13,
+        975,
+        14316
+      ],
+      "equal": true
+    },
+    {
+      "text": "x\u00a0y\u202fz",
+      "add_bos": true,
+      "gguf": [
+        128000,
+        87,
+        4194,
+        88,
+        113012,
+        89
+      ],
+      "sidecar": [
+        128000,
+        87,
+        4194,
+        88,
+        113012,
+        89
+      ],
+      "equal": true
+    },
+    {
+      "text": "<|begin_of_text|>hello<|eot_id|>",
+      "add_bos": true,
+      "gguf": [
+        128000,
+        128000,
+        15339,
+        128009
+      ],
+      "sidecar": [
+        128000,
+        128000,
+        15339,
+        128009
+      ],
+      "equal": true
+    },
+    {
+      "text": "A<|end_of_text|>B",
+      "add_bos": true,
+      "gguf": [
+        128000,
+        32,
+        128001,
+        33
+      ],
+      "sidecar": [
+        128000,
+        32,
+        128001,
+        33
+      ],
+      "equal": true
+    },
+    {
+      "text": "<|start_header_id|>user<|end_header_id|>\n\nhi",
+      "add_bos": true,
+      "gguf": [
+        128000,
+        128006,
+        882,
+        128007,
+        271,
+        6151
+      ],
+      "sidecar": [
+        128000,
+        128006,
+        882,
+        128007,
+        271,
+        6151
+      ],
+      "equal": true
+    },
+    {
+      "text": "The inventory.",
+      "add_bos": false,
+      "gguf": [
+        791,
+        15808,
+        13
+      ],
+      "sidecar": [
+        791,
+        15808,
+        13
+      ],
+      "equal": true
+    },
+    {
+      "text": " The inventory.",
+      "add_bos": false,
+      "gguf": [
+        578,
+        15808,
+        13
+      ],
+      "sidecar": [
+        578,
+        15808,
+        13
+      ],
+      "equal": true
+    },
+    {
+      "text": "  leading\tand trailing  ",
+      "add_bos": false,
+      "gguf": [
+        220,
+        6522,
+        53577,
+        28848,
+        256
+      ],
+      "sidecar": [
+        220,
+        6522,
+        53577,
+        28848,
+        256
+      ],
+      "equal": true
+    },
+    {
+      "text": "bonjour\r\n\u00e0 tous",
+      "add_bos": false,
+      "gguf": [
+        6098,
+        30362,
+        319,
+        6496,
+        26725
+      ],
+      "sidecar": [
+        6098,
+        30362,
+        319,
+        6496,
+        26725
+      ],
+      "equal": true
+    },
+    {
+      "text": "caf\u00e9 / cafe\u0301",
+      "add_bos": false,
+      "gguf": [
+        936,
+        59958,
+        611,
+        42030,
+        54939
+      ],
+      "sidecar": [
+        936,
+        59958,
+        611,
+        42030,
+        54939
+      ],
+      "equal": true
+    },
+    {
+      "text": "\u6f22\u5b57 \u0627\u0644\u0639\u0631\u0628\u064a\u0629",
+      "add_bos": false,
+      "gguf": [
+        115953,
+        19113,
+        110356
+      ],
+      "sidecar": [
+        115953,
+        19113,
+        110356
+      ],
+      "equal": true
+    },
+    {
+      "text": "\ud83d\udc69\u200d\ud83d\udcbb \ud83c\uddeb\ud83c\uddf7",
+      "add_bos": false,
+      "gguf": [
+        9468,
+        239,
+        102,
+        102470,
+        93273,
+        119,
+        11410,
+        229,
+        104,
+        9468,
+        229,
+        115
+      ],
+      "sidecar": [
+        9468,
+        239,
+        102,
+        102470,
+        93273,
+        119,
+        11410,
+        229,
+        104,
+        9468,
+        229,
+        115
+      ],
+      "equal": true
+    },
+    {
+      "text": "{\"key\": [1,2,-3.14]}",
+      "add_bos": false,
+      "gguf": [
+        5018,
+        798,
+        794,
+        510,
+        16,
+        11,
+        17,
+        5106,
+        18,
+        13,
+        975,
+        14316
+      ],
+      "sidecar": [
+        5018,
+        798,
+        794,
+        510,
+        16,
+        11,
+        17,
+        5106,
+        18,
+        13,
+        975,
+        14316
+      ],
+      "equal": true
+    },
+    {
+      "text": "x\u00a0y\u202fz",
+      "add_bos": false,
+      "gguf": [
+        87,
+        4194,
+        88,
+        113012,
+        89
+      ],
+      "sidecar": [
+        87,
+        4194,
+        88,
+        113012,
+        89
+      ],
+      "equal": true
+    },
+    {
+      "text": "<|begin_of_text|>hello<|eot_id|>",
+      "add_bos": false,
+      "gguf": [
+        128000,
+        15339,
+        128009
+      ],
+      "sidecar": [
+        128000,
+        15339,
+        128009
+      ],
+      "equal": true
+    },
+    {
+      "text": "A<|end_of_text|>B",
+      "add_bos": false,
+      "gguf": [
+        32,
+        128001,
+        33
+      ],
+      "sidecar": [
+        32,
+        128001,
+        33
+      ],
+      "equal": true
+    },
+    {
+      "text": "<|start_header_id|>user<|end_header_id|>\n\nhi",
+      "add_bos": false,
+      "gguf": [
+        128006,
+        882,
+        128007,
+        271,
+        6151
+      ],
+      "sidecar": [
+        128006,
+        882,
+        128007,
+        271,
+        6151
+      ],
+      "equal": true
+    }
+  ]
+}
