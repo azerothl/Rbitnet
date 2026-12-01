@@ -346,7 +346,38 @@ struct LlamaBlock {
     float *p[9]={};
     float *verify_logits=nullptr,*verify_maxima=nullptr;
     unsigned *verify_ids=nullptr,*verify_tokens=nullptr;
-    ~LlamaBlock() {for(auto ptr:p)if(ptr)cudaFree(ptr);if(verify_logits)cudaFree(verify_logits);if(verify_maxima)cudaFree(verify_maxima);if(verify_ids)cudaFree(verify_ids);if(verify_tokens)cudaFree(verify_tokens);}
+    cublasHandle_t q4k_handle=nullptr;
+    float *q4k_weights=nullptr;
+    bool q4k_workspace_refused=false;
+    ~LlamaBlock() {
+        for(auto ptr:p)if(ptr)cudaFree(ptr);
+        if(verify_logits)cudaFree(verify_logits);if(verify_maxima)cudaFree(verify_maxima);
+        if(verify_ids)cudaFree(verify_ids);if(verify_tokens)cudaFree(verify_tokens);
+        if(q4k_weights)cudaFree(q4k_weights);
+        if(q4k_handle)cublasDestroy(q4k_handle);
+    }
+    bool prepare_q4k_workspace(size_t elements,cudaStream_t stream) {
+        if(q4k_weights)return true;
+        if(q4k_workspace_refused)return false;
+        MemoryCategoryScope category(MemoryScratch);
+        if(cublasCreate(&q4k_handle)!=CUBLAS_STATUS_SUCCESS
+            || cublasSetStream(q4k_handle,stream)!=CUBLAS_STATUS_SUCCESS
+            || cudaMalloc(reinterpret_cast<void**>(&q4k_weights),elements*sizeof(float))!=cudaSuccess) {
+            q4k_workspace_refused=true;
+            cudaGetLastError();
+            return false;
+        }
+        return true;
+    }
+    bool q4k_cublas(const RbitnetLlamaMatrix &m,const float *input,unsigned tokens,float *output,cudaStream_t stream) {
+        dim3 threads(8,4);
+        dequant_q4k_rows<<<(m.rows+threads.y-1)/threads.y,threads,0,stream>>>(
+            static_cast<const uint8_t*>(m.weights),m.row_bytes,m.cols,m.rows,q4k_weights);
+        const float one=1.0f,zero=0.0f;
+        return cublasGemmEx(q4k_handle,CUBLAS_OP_T,CUBLAS_OP_N,int(m.rows),int(tokens),int(m.cols),
+            &one,q4k_weights,CUDA_R_32F,int(m.cols),input,CUDA_R_32F,int(m.cols),&zero,
+            output,CUDA_R_32F,int(m.rows),CUBLAS_COMPUTE_32F_FAST_TF32,CUBLAS_GEMM_DEFAULT)==CUBLAS_STATUS_SUCCESS;
+    }
     bool init_verify(unsigned vocab) {
         if(verify_logits)return true;
         unsigned blocks=(vocab+255)/256;

@@ -733,3 +733,7 @@ extern "C" int rbitnet_cuda_quant_gemm_check(unsigned type,const void *weights,s
 #include "llama_batch.cuh"
 #include "portable_state.cuh"
 #include "gpt_ordered_norm_checks.cuh"
+
+extern "C" unsigned rbitnet_cuda_quant_abi_version(void) {
+    return 1;
+}

@@ -175,6 +175,7 @@ pub(super) struct Resident {
     context: usize,
     step: Step,
     prefill: Option<Prefill>,
+    automatic_prefill: bool,
     verify: Option<Prefill>,
     truncate: Option<Truncate>,
     prefill_embeddings: Vec<f32>,
@@ -188,6 +189,7 @@ pub(super) struct Resident {
     graphs: bool,
     split_layers: u64,
     tensor_gemm_calls: Option<unsafe extern "C" fn(*mut c_void) -> u32>,
+    q4k_cublas_calls: Option<unsafe extern "C" fn(*mut c_void) -> u32>,
     snapshots: Option<SnapshotApi>,
     prefixes: crate::native::prefix::PrefixStore<SavedPrefix>,
     kv_bytes_per_token: usize,
@@ -306,7 +308,11 @@ impl Resident {
                 .ok()
                 .map(|p| *p)
         };
-        let prefill = if std::env::var("RBITNET_CUDA_PREFILL").as_deref() == Ok("1") {
+        let prefill_mode = std::env::var("RBITNET_CUDA_PREFILL");
+        let automatic_prefill = prefill_mode.as_deref() == Ok("auto")
+            && kv_format == 0 && page_limit.is_none() && !crate::context_native::enabled();
+        let explicit_prefill = prefill_mode.as_deref() == Ok("1");
+        let prefill = if explicit_prefill || automatic_prefill {
             unsafe {
                 lib.get::<Prefill>(b"rbitnet_cuda_llama_prefill\0")
                     .ok()
@@ -315,7 +321,7 @@ impl Resident {
         } else {
             None
         };
-        if std::env::var("RBITNET_CUDA_PREFILL").as_deref() == Ok("1") && prefill.is_none() {
+        if (explicit_prefill || automatic_prefill) && prefill.is_none() {
             tracing::warn!("CUDA block prefill API unavailable; using resident token graphs");
         }
         let snapshots = unsafe {
@@ -411,8 +417,11 @@ impl Resident {
         if let Ok(configure) =
             unsafe { lib.get::<ConfigureTensor>(b"rbitnet_cuda_llama_configure_tensor_prefill\0") }
         {
-            let enabled =
-                u32::from(std::env::var("RBITNET_CUDA_PREFILL_TF32X3").as_deref() == Ok("1"));
+            let enabled = u32::from(match std::env::var("RBITNET_CUDA_PREFILL_TF32X3").as_deref() {
+                Ok("1") => true,
+                Err(_) => automatic_prefill,
+                _ => false,
+            });
             let status = unsafe { configure(context as *mut c_void, enabled) };
             if status != 0 {
                 unsafe { destroy(context as *mut c_void) };
@@ -424,6 +433,22 @@ impl Resident {
                 .ok()
                 .map(|query| *query)
         };
+        let mut q4k_cublas_calls = None;
+        if prefill.is_some() && !crate::context_native::enabled()
+            && std::env::var("RBITNET_CUDA_PREFILL_Q4K_CUBLAS").as_deref() == Ok("1")
+        {
+            type ConfigureCublas = unsafe extern "C" fn(*mut c_void) -> i32;
+            let enabled = unsafe {
+                lib.get::<ConfigureCublas>(b"rbitnet_cuda_llama_configure_q4k_cublas\0")
+                    .ok()
+                    .zip(lib.get::<SplitLayers>(b"rbitnet_cuda_llama_q4k_cublas_calls\0").ok())
+                    .filter(|(configure, _)| configure(context as *mut c_void) == 0)
+            };
+            q4k_cublas_calls = enabled.map(|(_, query)| *query);
+            if q4k_cublas_calls.is_none() {
+                tracing::warn!("Q4_K cuBLAS prefill unavailable for this CUDA library or context");
+            }
+        }
         tracing::info!(
             graphs = cfg.graphs != 0,
             split_layers,
@@ -433,6 +458,7 @@ impl Resident {
             context,
             step,
             prefill,
+            automatic_prefill,
             verify,
             truncate,
             prefill_embeddings: Vec::new(),
@@ -447,6 +473,7 @@ impl Resident {
             split_layers,
             snapshots,
             tensor_gemm_calls,
+            q4k_cublas_calls,
             prefixes: crate::native::prefix::PrefixStore::from_env(),
             kv_bytes_per_token,
             pages,
@@ -597,6 +624,29 @@ impl Resident {
         }
         Ok(())
     }
+    fn prefill_serial(
+        &mut self,
+        model: &LlamaModel,
+        tokens: &[u32],
+        base: usize,
+        greedy: bool,
+    ) -> Result<(Vec<f32>, u32)> {
+        let mut logits = Vec::new();
+        let mut next = 0;
+        for (i, &token) in tokens.iter().enumerate() {
+            if crate::cancel::inference_cancelled() {
+                return Err(BitNetError::Inference("inference cancelled".into()));
+            }
+            let last = i + 1 == tokens.len();
+            if greedy {
+                next = self.greedy(model, token, base + i, last)?;
+            } else {
+                logits = self.forward(model, token, base + i, last)?;
+            }
+        }
+        Ok((logits, next))
+    }
+
     pub fn prefill(
         &mut self,
         model: &LlamaModel,
@@ -604,20 +654,8 @@ impl Resident {
         base: usize,
         greedy: bool,
     ) -> Result<(Vec<f32>, u32)> {
-        let Some(prefill) = self.prefill else {
-            let mut logits = Vec::new();
-            let mut next = 0;
-            for (i, &token) in tokens.iter().enumerate() {
-                if crate::cancel::inference_cancelled() {
-                    return Err(BitNetError::Inference("inference cancelled".into()));
-                }
-                if greedy {
-                    next = self.greedy(model, token, base + i, i + 1 == tokens.len())?;
-                } else {
-                    logits = self.forward(model, token, base + i, i + 1 == tokens.len())?;
-                }
-            }
-            return Ok((logits, next));
+        let Some(prefill) = self.prefill.filter(|_| !self.automatic_prefill || tokens.len() >= 32) else {
+            return self.prefill_serial(model, tokens, base, greedy);
         };
         if tokens.is_empty()
             || base
@@ -677,6 +715,10 @@ impl Resident {
                     &mut next,
                 )
             };
+            if status == 3 && self.automatic_prefill {
+                tracing::debug!(position, "CUDA block workspace refused; using resident token graphs");
+                return self.prefill_serial(model, &tokens[index * chunk_size..], position, greedy);
+            }
             if status != 0 {
                 return Err(BitNetError::Inference(format!(
                     "CUDA block prefill failed: {status}"
@@ -695,6 +737,9 @@ impl Resident {
             }
             crate::perf::record_split_attention(self.split_layers * chunk.len() as u64);
             self.record_tensor_gemm();
+            if let Some(query) = self.q4k_cublas_calls {
+                crate::perf::record_llama_q4k_cublas(unsafe { query(self.context as *mut c_void) } as u64);
+            }
             crate::perf::record_gpu_transfer(
                 (self.prefill_embeddings.len() * 4 + 4) as u64,
                 if mode == 1 {
@@ -909,9 +954,11 @@ mod tests {
     use super::*;
     #[test]
     fn optional_real_tensor_prefill_teacher_forcing_matches_simt() {
-        if std::env::var("RBITNET_CUDA_TENSOR_TEST").as_deref() != Ok("1") {
-            return;
-        }
+        let cublas = match std::env::var("RBITNET_CUDA_TENSOR_TEST").as_deref() {
+            Ok("1") => false,
+            Ok("cublas") => true,
+            _ => return,
+        };
         let gguf = std::env::var("RBITNET_TEST_GGUF").expect("real GGUF required");
         let tokenizer = tokenizers::Tokenizer::from_file(
             std::env::var("RBITNET_TOKENIZER").expect("tokenizer required"),
@@ -925,10 +972,12 @@ mod tests {
                 .unwrap();
         std::env::set_var("RBITNET_CUDA_PREFILL", "1");
         std::env::set_var("RBITNET_CUDA_PREFILL_TF32X3", "0");
+        std::env::set_var("RBITNET_CUDA_PREFILL_Q4K_CUBLAS", "0");
         let mut reference = Resident::new(&model).unwrap();
         std::env::set_var("RBITNET_CUDA_PREFILL_TF32X3", "1");
+        std::env::set_var("RBITNET_CUDA_PREFILL_Q4K_CUBLAS", if cublas { "1" } else { "0" });
         let mut tensor = Resident::new(&model).unwrap();
-        let before = crate::perf::snapshot().gpu_tensor_gemm_calls;
+        let before = crate::perf::snapshot();
         let mut checked = 0;
         let mut worst_kl: f64 = 0.0;
         let mut worst_nll_delta: f64 = 0.0;
@@ -938,7 +987,7 @@ mod tests {
         ] {
             let prompt=format!("<|begin_of_text|><|start_header_id|>user<|end_header_id|>\n\n{}<|eot_id|><|start_header_id|>assistant<|end_header_id|>\n\n",content.repeat(20));
             let ids=tokenizer.encode(prompt,false).unwrap();let ids=ids.get_ids();
-            for count in [63,64,129,257] {
+            for count in [63, 64, 127, 128, 129, 257] {
                 let (mut expected,_)=reference.prefill(&model,&ids[..count],0,false).unwrap();
                 let (mut actual,_)=tensor.prefill(&model,&ids[..count],0,false).unwrap();
                 for pos in count..count+6 {
@@ -954,7 +1003,12 @@ mod tests {
                     assert!(kl.is_finite() && kl<=1e-5 && nll_delta<=1e-3,"count={count} pos={pos} KL={kl} NLL delta={nll_delta}");
                     let max_id=|x:&[f32]|x.iter().enumerate().max_by(|a,b|a.1.total_cmp(b.1)).unwrap().0;
                     assert_eq!(max_id(&actual),max_id(&expected));
-                    for (&a,&b) in actual.iter().zip(&expected) {assert!(a.is_finite() && (a-b).abs()<=0.003*(1.0+b.abs()));}
+                    for (token, (&a, &b)) in actual.iter().zip(&expected).enumerate() {
+                        assert!(
+                            a.is_finite() && (a - b).abs() <= 0.003 * (1.0 + b.abs()),
+                            "count={count} pos={pos} token={token} actual={a} reference={b}"
+                        );
+                    }
                     checked+=1;
                     if pos+1<count+6 {
                         expected=reference.forward(&model,ids[pos],pos,true).unwrap();
@@ -963,7 +1017,11 @@ mod tests {
                 }
             }
         }
-        assert!(crate::perf::snapshot().gpu_tensor_gemm_calls > before);
+        let after = crate::perf::snapshot();
+        assert!(after.gpu_tensor_gemm_calls > before.gpu_tensor_gemm_calls);
+        if cublas {
+            assert!(after.gpu_llama_q4k_cublas_calls > before.gpu_llama_q4k_cublas_calls);
+        }
         eprintln!("Teacher-forced positions={checked}, worst KL={worst_kl:.3e}, worst abs NLL delta={worst_nll_delta:.3e}; argmax and logits within tolerance");
     }
     #[test]
