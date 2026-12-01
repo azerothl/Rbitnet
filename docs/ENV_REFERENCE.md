@@ -93,7 +93,7 @@ Single index for **`rbitnet-server`** / **`rbitnet serve`** and **`bitnet-core`*
 | `RBITNET_Q4K_Q8K` | off | Experimental CPU Q4_K GEMV with Q8_K activations and AVX2. Changes numerical rounding and leaves batched prefill on its current kernel. |
 | `RBITNET_PROFILE_Q4K_POOL` | off | Time dispatch and completion around the original CPU Q4_K GEMV worker bands. The outside-work counter excludes any scheduling cost hidden by other active workers. |
 | `RAYON_NUM_THREADS` | available CPUs | Also controls the dedicated quantized matvec pool; set before loading a runtime. |
-| `RBITNET_MTP_K` | `1` | Multi-token burst width when `>1` (Atlas-style MTP scheduler hook). |
+| `RBITNET_MTP_K` | `1` | Reserved for native multi-token prediction. Values greater than 1 are rejected because no native MTP head is supported. |
 | `RBITNET_KV_POOL` | off | Enable process-wide shared physical KV pages end-to-end (`kv_pool.rs`). Implies paged slabs for Llama runtime; reclaim on `clear()` / sequence close. Prefer with `RBITNET_LLAMA_PAGED_KV=1`. Bench: `scripts/bench_paged_kv.sh`. |
 | `RBITNET_KV_POOL_MAX_SEQS` | `8` | Max concurrent sequences / per-seq logical page budget divisor in `PagedKvPool`. |
 | `RBITNET_KV_SIDECAR_URL` | (none) | Optional external KV sidecar base URL; see [KV_SIDECAR_SPEC.md](KV_SIDECAR_SPEC.md). |

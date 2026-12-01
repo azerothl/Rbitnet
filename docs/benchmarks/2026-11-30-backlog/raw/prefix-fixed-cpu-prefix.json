@@ -1,0 +1,336 @@
+{
+  "metadata": {
+    "platform": "Windows-11-10.0.26320-SP0",
+    "hashes": {
+      "server": "2155f699ce2a6d14ab2a5ad7450851014fe14f4eb00d118af6dc87ce5615b9b5",
+      "gguf": "4221b252fdd5fd25e15847adfeb5ee88886506ba50b8a34548374492884c2162",
+      "tokenizer": "5f51cbc4bf6932b07d2343850604db61aa9ae0561a5117a56a672a6e53d41239",
+      "prompts": "cd886db42e34e3c2db22738d0fc472090f97167e867f35328baf437468652698"
+    }
+  },
+  "config": {
+    "RBITNET_MODEL": "ggml-model-i2_s.gguf",
+    "RBITNET_TOKENIZER": "tokenizer.json",
+    "RBITNET_BACKEND": "cpu",
+    "RBITNET_HYBRID_MAX_VRAM_MB": "6144",
+    "RBITNET_HYBRID_OUTPUT": "0",
+    "RBITNET_BIND": "127.0.0.1:59748",
+    "RAYON_NUM_THREADS": "16",
+    "RBITNET_PREFIX_KV": "1",
+    "RBITNET_PREFIX_KV_RADIX_MAX": "8",
+    "RBITNET_PREFIX_KV_MAX_ENTRIES": "4"
+  },
+  "model": {
+    "created": 1796080077,
+    "id": "rbitnet-bitnet-b1-58",
+    "loaded": true,
+    "metadata": {
+      "architecture": "bitnet-b1.58",
+      "backend": "cpu",
+      "backend_accelerated": false,
+      "context_capacity": 4096,
+      "context_length": 4096,
+      "hybrid_offload": null,
+      "model_path": "ggml-model-i2_s.gguf",
+      "perf": {
+        "cuda_graph_replays": 0,
+        "expert_cache_evictions": 0,
+        "expert_cache_hits": 0,
+        "expert_cache_misses": 0,
+        "expert_cache_upload_bytes": 0,
+        "expert_cache_upload_ns": 0,
+        "gpu_attention_calls": 0,
+        "gpu_download_bytes": 0,
+        "gpu_gemv_calls": 0,
+        "gpu_gpt_full_tokens": 0,
+        "gpu_llama_batch_max_rows": 0,
+        "gpu_llama_batch_projections": 0,
+        "gpu_llama_batch_rows": 0,
+        "gpu_llama_batch_waves": 0,
+        "gpu_mla_full_tokens": 0,
+        "gpu_prefill_blocks": 0,
+        "gpu_prefill_tokens": 0,
+        "gpu_quant_gemm_calls": 0,
+        "gpu_qwen_full_tokens": 0,
+        "gpu_split_attention_queries": 0,
+        "gpu_tensor_gemm_calls": 0,
+        "gpu_upload_bytes": 0,
+        "i2s_cuda_gemv_calls": 0,
+        "kv_new_physical_pages": 0,
+        "kv_physical_pages": 0,
+        "kv_pool_active_seqs": 0,
+        "kv_pool_allocated_pages": 0,
+        "kv_pool_fragmentation_permille": 0,
+        "kv_pool_free_pages": 0,
+        "kv_quant_format_code": 0,
+        "kv_reused_physical_pages": 0,
+        "kv_write_bytes": 0,
+        "llama_cuda_batch_projections": 0,
+        "model_load_ms": 499,
+        "model_loads": 1,
+        "native_moe_fallback_layers": 0,
+        "native_moe_fallback_ns": 0,
+        "native_moe_resident_layers": 0,
+        "native_moe_resident_ns": 0,
+        "prefix_cache_bytes_saved": 0,
+        "prefix_cache_hits": 0,
+        "prefix_cache_misses": 0,
+        "q4k_pool_ns": 0,
+        "q4k_pool_outside_work_ns": 0,
+        "quant_matvec_calls": 0,
+        "quant_matvec_cols": 0,
+        "quant_matvec_ns": 0,
+        "quant_matvec_rows": 0,
+        "scheduler_batch_items": 0,
+        "scheduler_batches": 0,
+        "scheduler_decode_waves": 0,
+        "scheduler_iteration_budget": 0,
+        "scheduler_prefill_chunks": 0,
+        "scheduler_stall_free_iters": 0,
+        "scratch_alloc_bytes": 0,
+        "scratch_reuse_hits": 0,
+        "speculative_accepted_tokens": 0,
+        "speculative_draft_ns": 0,
+        "speculative_draft_tokens": 0,
+        "speculative_rollbacks": 0,
+        "speculative_target_tokens": 0,
+        "speculative_verified_tokens": 0,
+        "speculative_verify_blocks": 0,
+        "speculative_verify_ns": 0
+      },
+      "quantization": "type0:121,type1:1,type36:210",
+      "ready": true,
+      "summary": "GGUF v3 arch=bitnet-b1.58 tensors=332 tensor_data@8351360",
+      "tensor_count": 332
+    },
+    "object": "model",
+    "owned_by": "rbitnet",
+    "ready": true
+  },
+  "rows": {
+    "shared_prefix": [
+      [
+        {
+          "wall_ms": 7989.738299977034,
+          "usage": {
+            "completion_tokens": 4,
+            "prompt_tokens": 387,
+            "total_tokens": 391
+          },
+          "text": " a list, glass",
+          "finish_reason": "length",
+          "text_sha256": "631ce64d74576ffb37c3ce45ce30e11a815b768f02b0d0ca904155322c5e1b98",
+          "rss_bytes": 3380883456,
+          "delta": {
+            "rbitnet_inference_prefill_ms_sum": 7725,
+            "rbitnet_inference_decode_ms_sum": 182,
+            "rbitnet_core_gpu_gemv_calls_total": 0,
+            "rbitnet_core_gpu_upload_bytes_total": 0,
+            "rbitnet_core_gpu_download_bytes_total": 0,
+            "rbitnet_core_llama_cuda_batch_projections_total": 0,
+            "rbitnet_core_i2s_cuda_gemv_calls_total": 0,
+            "rbitnet_core_prefix_cache_hits_total": 0,
+            "rbitnet_core_q4k_pool_ns_total": 0,
+            "rbitnet_core_q4k_pool_outside_work_ns_total": 0
+          }
+        },
+        {
+          "wall_ms": 546.9105000374839,
+          "usage": {
+            "completion_tokens": 4,
+            "prompt_tokens": 386,
+            "total_tokens": 390
+          },
+          "text": ", glass lamp,",
+          "finish_reason": "length",
+          "text_sha256": "7b40f9c0d9c6f28dca70b9751ff3fae3b57c40569f996c5c2325caae2c006a50",
+          "rss_bytes": 3558264832,
+          "delta": {
+            "rbitnet_inference_prefill_ms_sum": 231,
+            "rbitnet_inference_decode_ms_sum": 185,
+            "rbitnet_core_gpu_gemv_calls_total": 0,
+            "rbitnet_core_gpu_upload_bytes_total": 0,
+            "rbitnet_core_gpu_download_bytes_total": 0,
+            "rbitnet_core_llama_cuda_batch_projections_total": 0,
+            "rbitnet_core_i2s_cuda_gemv_calls_total": 0,
+            "rbitnet_core_prefix_cache_hits_total": 1,
+            "rbitnet_core_q4k_pool_ns_total": 0,
+            "rbitnet_core_q4k_pool_outside_work_ns_total": 0
+          }
+        }
+      ],
+      [
+        {
+          "wall_ms": 585.1862999843433,
+          "usage": {
+            "completion_tokens": 4,
+            "prompt_tokens": 387,
+            "total_tokens": 391
+          },
+          "text": " a list, glass",
+          "finish_reason": "length",
+          "text_sha256": "631ce64d74576ffb37c3ce45ce30e11a815b768f02b0d0ca904155322c5e1b98",
+          "rss_bytes": 3559149568,
+          "delta": {
+            "rbitnet_inference_prefill_ms_sum": 248,
+            "rbitnet_inference_decode_ms_sum": 194,
+            "rbitnet_core_gpu_gemv_calls_total": 0,
+            "rbitnet_core_gpu_upload_bytes_total": 0,
+            "rbitnet_core_gpu_download_bytes_total": 0,
+            "rbitnet_core_llama_cuda_batch_projections_total": 0,
+            "rbitnet_core_i2s_cuda_gemv_calls_total": 0,
+            "rbitnet_core_prefix_cache_hits_total": 1,
+            "rbitnet_core_q4k_pool_ns_total": 0,
+            "rbitnet_core_q4k_pool_outside_work_ns_total": 0
+          }
+        },
+        {
+          "wall_ms": 680.9827000834048,
+          "usage": {
+            "completion_tokens": 4,
+            "prompt_tokens": 386,
+            "total_tokens": 390
+          },
+          "text": ", glass lamp,",
+          "finish_reason": "length",
+          "text_sha256": "7b40f9c0d9c6f28dca70b9751ff3fae3b57c40569f996c5c2325caae2c006a50",
+          "rss_bytes": 3557982208,
+          "delta": {
+            "rbitnet_inference_prefill_ms_sum": 273,
+            "rbitnet_inference_decode_ms_sum": 256,
+            "rbitnet_core_gpu_gemv_calls_total": 0,
+            "rbitnet_core_gpu_upload_bytes_total": 0,
+            "rbitnet_core_gpu_download_bytes_total": 0,
+            "rbitnet_core_llama_cuda_batch_projections_total": 0,
+            "rbitnet_core_i2s_cuda_gemv_calls_total": 0,
+            "rbitnet_core_prefix_cache_hits_total": 1,
+            "rbitnet_core_q4k_pool_ns_total": 0,
+            "rbitnet_core_q4k_pool_outside_work_ns_total": 0
+          }
+        }
+      ],
+      [
+        {
+          "wall_ms": 698.7540000118315,
+          "usage": {
+            "completion_tokens": 4,
+            "prompt_tokens": 387,
+            "total_tokens": 391
+          },
+          "text": " a list, glass",
+          "finish_reason": "length",
+          "text_sha256": "631ce64d74576ffb37c3ce45ce30e11a815b768f02b0d0ca904155322c5e1b98",
+          "rss_bytes": 3560927232,
+          "delta": {
+            "rbitnet_inference_prefill_ms_sum": 332,
+            "rbitnet_inference_decode_ms_sum": 215,
+            "rbitnet_core_gpu_gemv_calls_total": 0,
+            "rbitnet_core_gpu_upload_bytes_total": 0,
+            "rbitnet_core_gpu_download_bytes_total": 0,
+            "rbitnet_core_llama_cuda_batch_projections_total": 0,
+            "rbitnet_core_i2s_cuda_gemv_calls_total": 0,
+            "rbitnet_core_prefix_cache_hits_total": 1,
+            "rbitnet_core_q4k_pool_ns_total": 0,
+            "rbitnet_core_q4k_pool_outside_work_ns_total": 0
+          }
+        },
+        {
+          "wall_ms": 570.3116999939084,
+          "usage": {
+            "completion_tokens": 4,
+            "prompt_tokens": 386,
+            "total_tokens": 390
+          },
+          "text": ", glass lamp,",
+          "finish_reason": "length",
+          "text_sha256": "7b40f9c0d9c6f28dca70b9751ff3fae3b57c40569f996c5c2325caae2c006a50",
+          "rss_bytes": 3558932480,
+          "delta": {
+            "rbitnet_inference_prefill_ms_sum": 227,
+            "rbitnet_inference_decode_ms_sum": 196,
+            "rbitnet_core_gpu_gemv_calls_total": 0,
+            "rbitnet_core_gpu_upload_bytes_total": 0,
+            "rbitnet_core_gpu_download_bytes_total": 0,
+            "rbitnet_core_llama_cuda_batch_projections_total": 0,
+            "rbitnet_core_i2s_cuda_gemv_calls_total": 0,
+            "rbitnet_core_prefix_cache_hits_total": 1,
+            "rbitnet_core_q4k_pool_ns_total": 0,
+            "rbitnet_core_q4k_pool_outside_work_ns_total": 0
+          }
+        }
+      ]
+    ]
+  },
+  "sse": [
+    {
+      "wall_ms": 636.8928999872878,
+      "usage": {
+        "prompt_tokens": null,
+        "completion_tokens": 4
+      },
+      "text": " a list, glass",
+      "finish_reason": "length",
+      "text_sha256": "631ce64d74576ffb37c3ce45ce30e11a815b768f02b0d0ca904155322c5e1b98",
+      "rss_bytes": 3561238528,
+      "delta": {
+        "rbitnet_inference_prefill_ms_sum": 0,
+        "rbitnet_inference_decode_ms_sum": 0,
+        "rbitnet_core_gpu_gemv_calls_total": 0,
+        "rbitnet_core_gpu_upload_bytes_total": 0,
+        "rbitnet_core_gpu_download_bytes_total": 0,
+        "rbitnet_core_llama_cuda_batch_projections_total": 0,
+        "rbitnet_core_i2s_cuda_gemv_calls_total": 0,
+        "rbitnet_core_prefix_cache_hits_total": 1,
+        "rbitnet_core_q4k_pool_ns_total": 0,
+        "rbitnet_core_q4k_pool_outside_work_ns_total": 0
+      }
+    },
+    {
+      "wall_ms": 661.1041000578552,
+      "usage": {
+        "prompt_tokens": null,
+        "completion_tokens": 4
+      },
+      "text": ", glass lamp,",
+      "finish_reason": "length",
+      "text_sha256": "7b40f9c0d9c6f28dca70b9751ff3fae3b57c40569f996c5c2325caae2c006a50",
+      "rss_bytes": 3561422848,
+      "delta": {
+        "rbitnet_inference_prefill_ms_sum": 0,
+        "rbitnet_inference_decode_ms_sum": 0,
+        "rbitnet_core_gpu_gemv_calls_total": 0,
+        "rbitnet_core_gpu_upload_bytes_total": 0,
+        "rbitnet_core_gpu_download_bytes_total": 0,
+        "rbitnet_core_llama_cuda_batch_projections_total": 0,
+        "rbitnet_core_i2s_cuda_gemv_calls_total": 0,
+        "rbitnet_core_prefix_cache_hits_total": 1,
+        "rbitnet_core_q4k_pool_ns_total": 0,
+        "rbitnet_core_q4k_pool_outside_work_ns_total": 0
+      }
+    }
+  ],
+  "after_cancel": {
+    "wall_ms": 578.010999946855,
+    "usage": {
+      "completion_tokens": 4,
+      "prompt_tokens": 386,
+      "total_tokens": 390
+    },
+    "text": ", glass lamp,",
+    "finish_reason": "length",
+    "text_sha256": "7b40f9c0d9c6f28dca70b9751ff3fae3b57c40569f996c5c2325caae2c006a50",
+    "rss_bytes": 3559329792,
+    "delta": {
+      "rbitnet_inference_prefill_ms_sum": 209,
+      "rbitnet_inference_decode_ms_sum": 176,
+      "rbitnet_core_gpu_gemv_calls_total": 0,
+      "rbitnet_core_gpu_upload_bytes_total": 0,
+      "rbitnet_core_gpu_download_bytes_total": 0,
+      "rbitnet_core_llama_cuda_batch_projections_total": 0,
+      "rbitnet_core_i2s_cuda_gemv_calls_total": 0,
+      "rbitnet_core_prefix_cache_hits_total": 1,
+      "rbitnet_core_q4k_pool_ns_total": 0,
+      "rbitnet_core_q4k_pool_outside_work_ns_total": 0
+    }
+  }
+}
