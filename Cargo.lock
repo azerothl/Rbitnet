@@ -345,7 +345,7 @@ checksum = "3ded4057c258ba199e2d26386d3af3780957ecaee6c4ef4041c6b4b8b97c0b06"
 
 [[package]]
 name = "bitnet-core"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "base64 0.22.1",
  "criterion",
@@ -367,7 +367,7 @@ dependencies = [
 
 [[package]]
 name = "bitnet-server"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "axum",
  "bitnet-core",
@@ -3270,7 +3270,7 @@ dependencies = [
 
 [[package]]
 name = "rbitnet-cli"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "base64 0.22.1",
  "bitnet-server",
@@ -3290,7 +3290,7 @@ dependencies = [
 
 [[package]]
 name = "rbitnet-proxy"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "axum",
  "http",
@@ -3309,7 +3309,7 @@ dependencies = [
 
 [[package]]
 name = "rbitnet-runner"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "bitnet-server",
  "tokio",

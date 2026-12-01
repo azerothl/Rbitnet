@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.1]
+
+### Fixed
+
+- Package the catalog and binaries together and test the published installer on Windows, Linux and macOS.
+- Preserve user files on uninstall and support `--version` in the packaged server.
+- Restore all dense BitNet prefix-cache layouts on a hit.
+- Reject simulated multi-token prediction when a native MTP head is unavailable.
+
+### Changed
+
+- Reuse packed BitNet I2_S weight rows across tokens during CPU prefill.
+- Keep packed CUDA I2_S and the experimental Qwen3 Q8 cache opt-in.
+- Update Rust dependencies to address current security advisories.
+
 ## [0.2.0] - 2026-10-08
 
 ### Added
