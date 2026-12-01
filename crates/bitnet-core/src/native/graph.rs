@@ -285,6 +285,7 @@ pub(crate) struct Runtime {
     gpu_head: Option<super::head::GpuHead>,
     use_gpu_attention: bool,
     moe_execution: Execution,
+    moe_overlap: bool,
     moe_cost: Vec<Cost>,
 }
 impl Runtime {
@@ -569,9 +570,13 @@ impl Runtime {
             None
         };
         let moe_execution = Execution::from_env();
+        let moe_overlap = family == Family::Mla
+            && moe_execution == Execution::Cache
+            && std::env::var("RBITNET_MOE_OVERLAP").as_deref() == Ok("1");
         let moe_cost = (0..cfg.layers).map(|_| Cost::new(moe_execution)).collect();
         Ok(Self {
             moe_execution,
+            moe_overlap,
             moe_cost,
             cfg,
             gpu_full,
@@ -999,6 +1004,26 @@ impl Runtime {
                     full.finish(il, None, None)?;
                     continue;
                 }
+                if self.moe_overlap {
+                    if let Some(cache) = &self.weights.expert_cache {
+                        let groups = cache
+                            .lock()
+                            .map_err(|_| {
+                                BitNetError::Inference("expert cache lock poisoned".into())
+                            })?
+                            .ready_groups(il, &ids);
+                        if groups.iter().any(Option::is_some) && groups.iter().any(Option::is_none)
+                        {
+                            let input = full.ffn_input()?;
+                            if let Some(routed) =
+                                self.overlap_mla_experts(il, &input, &ids, &weights, &groups)?
+                            {
+                                full.finish(il, None, Some(&routed))?;
+                                continue;
+                            }
+                        }
+                    }
+                }
                 let force_cpu = self.choose_moe_cpu(il, &ids)?;
                 let start = Instant::now();
                 let leased = if force_cpu {
@@ -1050,6 +1075,114 @@ impl Runtime {
         })();
         self.gpu_mla = Some(full);
         result
+    }
+
+    fn overlap_mla_experts(
+        &self,
+        layer: usize,
+        input: &[f32],
+        ids: &[usize],
+        scales: &[f32],
+        groups: &[Option<Arc<super::expert_cache::ExpertGroup>>],
+    ) -> Result<Option<Vec<f32>>> {
+        if ids.len() != scales.len() || ids.len() != groups.len() {
+            return Err(BitNetError::Inference(
+                "mixed MLA expert shape mismatch".into(),
+            ));
+        }
+        let weights = &self.weights;
+        let run = |device: bool| -> Result<_> {
+            let start = Instant::now();
+            let mut rows = Vec::new();
+            for (slot, (&expert, group)) in ids.iter().zip(groups).enumerate() {
+                if device != group.is_some() {
+                    continue;
+                }
+                let project = |part: usize, suffix: &str, x: &[f32]| -> Result<Option<Vec<f32>>> {
+                    let name = format!("blk.{layer}.{suffix}");
+                    let mut y = if let Some(group) = group {
+                        let matrix = &group.matrices[part];
+                        let Some(address) = matrix.device_address() else {
+                            return Ok(None);
+                        };
+                        let Some(result) = crate::ggml::matvec_device_quant_optional(
+                            matrix.ggml_type(),
+                            address as *mut std::ffi::c_void,
+                            matrix.bytes() / matrix.out_rows(),
+                            x,
+                            matrix.out_rows(),
+                        ) else {
+                            return Ok(None);
+                        };
+                        let y = result?;
+                        crate::perf::record_gpu_transfer(
+                            (x.len() * 4) as u64,
+                            (y.len() * 4) as u64,
+                            1,
+                        );
+                        y
+                    } else {
+                        weights.expert_cpu(&format!("{name}.weight"), expert, x)?
+                    };
+                    if let Ok(bias) = weights.dense(&format!("{name}.bias")) {
+                        let n = y.len();
+                        let bias = bias
+                            .get(expert * n..(expert + 1) * n)
+                            .ok_or_else(|| BitNetError::Inference("expert bias shape".into()))?;
+                        add(&mut y, bias)?;
+                    }
+                    Ok(Some(y))
+                };
+                let Some(gate) = project(0, "ffn_gate_exps", input)? else {
+                    return Ok(None);
+                };
+                let Some(up) = project(1, "ffn_up_exps", input)? else {
+                    return Ok(None);
+                };
+                let hidden: Vec<_> = gate
+                    .iter()
+                    .zip(up)
+                    .map(|(&g, u)| g / (1.0 + (-g).exp()) * u)
+                    .collect();
+                let Some(down) = project(2, "ffn_down_exps", &hidden)? else {
+                    return Ok(None);
+                };
+                rows.push((slot, down));
+            }
+            Ok(Some((start, Instant::now(), rows)))
+        };
+        let (cpu, gpu) = rayon::join(|| run(false), || run(true));
+        let (Some((cpu_start, cpu_end, mut rows)), Some((gpu_start, gpu_end, gpu_rows))) =
+            (cpu?, gpu?)
+        else {
+            return Ok(None);
+        };
+        let overlap = cpu_end
+            .min(gpu_end)
+            .saturating_duration_since(cpu_start.max(gpu_start));
+        tracing::debug!(
+            layer,
+            cpu_experts = rows.len(),
+            device_experts = gpu_rows.len(),
+            cpu_us = cpu_end.duration_since(cpu_start).as_micros() as u64,
+            device_us = gpu_end.duration_since(gpu_start).as_micros() as u64,
+            overlap_us = overlap.as_micros() as u64,
+            "MLA CPU/device expert overlap"
+        );
+        rows.extend(gpu_rows);
+        rows.sort_unstable_by_key(|(slot, _)| *slot);
+        let mut result = vec![0.0; self.cfg.embd];
+        for (slot, row) in rows {
+            if row.len() != result.len() {
+                return Err(BitNetError::Inference(
+                    "mixed MLA output width mismatch".into(),
+                ));
+            }
+            for (out, v) in result.iter_mut().zip(row) {
+                *out += scales[slot] * v;
+            }
+        }
+        Ok(Some(result))
     }
     fn attention(&mut self, il: usize, pos: usize, x: &[f32]) -> Result<Vec<f32>> {
         let c = &self.cfg;
