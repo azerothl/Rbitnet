@@ -48,3 +48,48 @@ projection during prefill. It cannot attribute the time to worker wakeups,
 barriers, CPU contention or copies. Direct band writes preserved the outputs
 and were 4.4% slower at decoding the long prompt. These runs do not establish
 an improvement from a new wait policy.
+
+## BitNet decode and batched CUDA prefill
+
+The [CPU/CUDA receipt](bitnet-cpu-cuda.json) uses the same server binary,
+NVIDIA RTX 4080 SUPER, driver 610.88, 6,144 MiB offload limit and the native
+DLL built from the same CUDA sources. GPU utilization outside the run was
+16–18% with about 2.6 GiB in use. These are the calibrated 61- and 381-token
+prompts from #195, whereas the older #197/#198 tests used 70 and 390 tokens.
+Each cell is the median of three requests after one warmup, with 32 greedy
+tokens per request.
+
+| Variant | Short prefill | Short decode | Long prefill | Long decode | Long GPU GEMV calls |
+|---|---:|---:|---:|---:|---:|
+| CPU AVX2 | 633 ms | 987 ms | 21,558 ms | 9,978 ms | 0 |
+| CPU AVX-512 | 778 ms | 1,259 ms | 4,890 ms | 1,071 ms | 0 |
+| CUDA packed I2_S | 936 ms | 797 ms | 7,371 ms | 1,417 ms | 86,520 |
+| CUDA packed I2_S batch | 398 ms | 786 ms | 3,261 ms | 1,132 ms | 6,510 |
+
+All variants returned the same text and token counts on each prompt. The
+CPU AVX2 long-prompt results were highly dispersed (4,476–35,804 ms
+prefill). They do not establish the targeted CPU speedup in #195. AVX-512
+decoded the short prompt at 25.42 tok/s. The packed CUDA path reached 40.15
+tok/s and issued 19,320 native I2_S GEMVs on that short prompt.
+
+Batched CUDA preserved parity and reduced the long prefill by 2.26× and
+the number of GEMVs by 13.29× in this session. The number of bytes
+transferred was unchanged between packed variants. The exact older
+prompt protocol and idle GPU condition still require validation.
+
+The [eight-turn CPU receipt](bitnet-eight-turn.json) records prefix reuse
+with a 4,096-token capacity. The first seven conversation turns stayed
+above 20 tok/s. The last fell to 2.23 tok/s at 1,786 prompt tokens. The
+last agent step reached 23.33 tok/s with 1,304 ms of prefill, but the
+first two steps fell below the harness threshold. This does not satisfy #188.
+
+## Qwen3.5 native MTP assets
+
+The [GGUF header inventory](qwen35-gguf-mtp-inventory.json) comes from the
+first 16 MiB of each candidate file at `8d43d97`. The two files report
+`qwen35`, width 2,560 and EOS 248046. The serialized token and merge
+arrays match byte for byte. The main GGUF has 32 blocks and 426 tensors.
+The separate Q4_0 head declares one NextN layer and has 17 tensors, with
+its NextN projection shaped 5120 × 2560 at block 32. These observations
+validate asset layout and tokenizer compatibility for #200. Execution
+and candidate verification still require the native path.
