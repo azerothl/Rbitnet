@@ -892,6 +892,80 @@ impl CudaDeviceBuffer {
         self.ptr as *mut c_void
     }
 
+    /// Apply one resident matrix to a token-major block.
+    fn gemm_tokens(
+        &self,
+        ggml_type: u32,
+        row_bytes: usize,
+        in_cols: usize,
+        out_rows: usize,
+        xs: &[f32],
+        n_tokens: usize,
+    ) -> crate::error::Result<Vec<f32>> {
+        let rt = &self.rt;
+        use crate::error::BitNetError;
+        let y_len = n_tokens.checked_mul(out_rows).ok_or_else(|| {
+            BitNetError::Inference("CUDA GEMM output size overflow".into())
+        })?;
+        let (Ok(columns), Ok(rows), Ok(tokens)) = (
+            u32::try_from(in_cols),
+            u32::try_from(out_rows),
+            u32::try_from(n_tokens),
+        ) else {
+            return Err(BitNetError::Inference("CUDA GEMM dimension exceeds u32".into()));
+        };
+        if n_tokens == 0 || n_tokens.checked_mul(in_cols) != Some(xs.len()) {
+            return Err(BitNetError::Inference("CUDA GEMM activation shape".into()));
+        }
+        let Some(gemm) = quant_gemm_device_fn() else {
+            return Err(crate::error::BitNetError::Inference(
+                "quant gemm symbol missing".into(),
+            ));
+        };
+        let x_bytes = xs.len() * std::mem::size_of::<f32>();
+        let y_bytes = y_len * std::mem::size_of::<f32>();
+        let mut pool = rt.pooled_quant_gemm.lock().map_err(|err| {
+            crate::error::BitNetError::Inference(format!("quant gemm pool lock: {err}"))
+        })?;
+        if rt.pooled_ensure_quant_gemm(&mut pool, x_bytes, y_bytes).is_none() {
+            return Err(crate::error::BitNetError::Inference(
+                "quant gemm scratch allocation failed".into(),
+            ));
+        }
+        let d_x = pool.d_x;
+        let d_y = pool.d_y;
+        if !rt.copy_host_to_device(d_x, xs.as_ptr().cast(), x_bytes) {
+            return Err(crate::error::BitNetError::Inference(
+                "quant gemm activation upload failed".into(),
+            ));
+        }
+        let status = unsafe {
+            gemm(
+                ggml_type,
+                self.as_device_ptr(),
+                row_bytes,
+                d_x.cast(),
+                columns,
+                rows,
+                tokens,
+                d_y.cast(),
+            )
+        };
+        if status != 0 {
+            return Err(crate::error::BitNetError::Inference(format!(
+                "quant gemm failed: {status}"
+            )));
+        }
+        let mut out = vec![0.0f32; y_len];
+        if !rt.copy_device_to_host(out.as_mut_ptr().cast(), d_y, y_bytes) {
+            return Err(crate::error::BitNetError::Inference(
+                "quant gemm download failed".into(),
+            ));
+        }
+        crate::perf::record_gpu_transfer(x_bytes as u64, y_bytes as u64, 0);
+        Ok(out)
+    }
+
     pub fn download_f32(&self) -> Option<Vec<f32>> {
         if self.nbytes % std::mem::size_of::<f32>() != 0 {
             return None;
@@ -946,6 +1020,21 @@ impl CudaDeviceMatrix {
             x,
             self.out_rows,
             self.in_cols,
+        )
+    }
+
+    pub(crate) fn gemm_tokens(
+        &self,
+        xs: &[f32],
+        n_tokens: usize,
+    ) -> crate::error::Result<Vec<f32>> {
+        self.buffer.gemm_tokens(
+            0,
+            self.in_cols * std::mem::size_of::<f32>(),
+            self.in_cols,
+            self.out_rows,
+            xs,
+            n_tokens,
         )
     }
 
@@ -1120,6 +1209,9 @@ impl CudaDeviceQuantMatrix {
             ));
         }
         let host = Arc::new(payload);
+        if ggml_type == 36 {
+            crate::ggml::i2s_scale(&host, row_bytes, out_rows)?;
+        }
         let (device, rt_keep) = if let Some(rt) = rt {
             match rt.upload_raw_category(host.as_ptr().cast::<c_void>(), need, category) {
                 Some(buf) => (Some(Arc::new(buf)), Some(Arc::clone(rt))),
@@ -1305,58 +1397,27 @@ impl CudaDeviceQuantMatrix {
                 "quant gemm activation shape".into(),
             ));
         }
-        let (Some(weights), Some(rt)) = (&self.device, &self.rt) else {
+        let Some(weights) = &self.device else {
             return Err(crate::error::BitNetError::Inference(
                 "quant gemm requires resident weights".into(),
             ));
         };
-        let Some(gemm) = quant_gemm_device_fn() else {
-            return Err(crate::error::BitNetError::Inference(
-                "quant gemm symbol missing".into(),
-            ));
-        };
-        let y_len = n_tokens * self.out_rows;
-        let x_bytes = xs.len() * std::mem::size_of::<f32>();
-        let y_bytes = y_len * std::mem::size_of::<f32>();
-        let mut pool = rt.pooled_quant_gemm.lock().map_err(|err| {
-            crate::error::BitNetError::Inference(format!("quant gemm pool lock: {err}"))
-        })?;
-        if rt.pooled_ensure_quant_gemm(&mut pool, x_bytes, y_bytes).is_none() {
-            return Err(crate::error::BitNetError::Inference(
-                "quant gemm scratch allocation failed".into(),
+        if self.ggml_type == 36 {
+            let scale = crate::ggml::i2s_scale(&self.host, self.row_bytes, self.out_rows)?;
+            return crate::ggml::matvec_device_i2s_batch_optional(
+                weights.as_device_ptr(), self.row_bytes, xs, self.out_rows, n_tokens, scale,
+            ).ok_or_else(|| crate::error::BitNetError::Inference(
+                "I2_S CUDA batch projection unavailable".into(),
             ));
         }
-        let d_x = pool.d_x;
-        let d_y = pool.d_y;
-        if !rt.copy_host_to_device(d_x, xs.as_ptr().cast(), x_bytes) {
-            return Err(crate::error::BitNetError::Inference(
-                "quant gemm activation upload failed".into(),
-            ));
-        }
-        let status = unsafe {
-            gemm(
-                self.ggml_type,
-                weights.as_device_ptr(),
-                self.row_bytes,
-                d_x.cast(),
-                self.in_cols as u32,
-                self.out_rows as u32,
-                n_tokens as u32,
-                d_y.cast(),
-            )
-        };
-        if status != 0 {
-            return Err(crate::error::BitNetError::Inference(format!(
-                "quant gemm failed: {status}"
-            )));
-        }
-        let mut out = vec![0.0f32; y_len];
-        if !rt.copy_device_to_host(out.as_mut_ptr().cast(), d_y, y_bytes) {
-            return Err(crate::error::BitNetError::Inference(
-                "quant gemm download failed".into(),
-            ));
-        }
-        Ok(out)
+        weights.gemm_tokens(
+            self.ggml_type,
+            self.row_bytes,
+            self.in_cols,
+            self.out_rows,
+            xs,
+            n_tokens,
+        )
     }
 
     /// Prefer device-resident CUDA quant kernel; otherwise CPU payload matvec (golden parity).
@@ -1382,6 +1443,25 @@ impl CudaDeviceQuantMatrix {
             ));
         }
         let offset = first_row * self.row_bytes;
+        if self.ggml_type == 36 {
+            if first_row != 0 || rows != self.out_rows {
+                return Err(crate::error::BitNetError::Inference(
+                    "I2_S CUDA requires the entire tensor with its shared scale".into(),
+                ));
+            }
+            if let Some(device) = &self.device {
+                let scale = crate::ggml::i2s_scale(&self.host, self.row_bytes, rows)?;
+                if let Some(out) = crate::ggml::matvec_device_i2s_optional(
+                    device.as_device_ptr(), self.row_bytes, x, rows, scale,
+                ) {
+                    if let Some(rt) = &self.rt {
+                        rt.record_device_resident_quant_gemv();
+                    }
+                    return Ok(out);
+                }
+            }
+            return crate::ggml::matvec_payload_quant(36, &self.host, x, self.in_cols, rows);
+        }
         if let (Some(dev), Some(rt)) = (self.device.as_ref(), self.rt.as_ref()) {
             if let Some(result) = crate::ggml::matvec_device_quant_optional(
                 self.ggml_type,

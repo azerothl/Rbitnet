@@ -346,6 +346,72 @@ __global__ void tq2_q8k_matvec_kernel(const uint8_t *w, size_t row_bytes,
 
 thread_local Scratch g_scratch;
 
+__global__ void i2_s_matvec(const uint8_t *weights, size_t row_bytes, const int8_t *activations,
+    size_t rows, int32_t activation_sum, float activation_scale, float weight_scale, float *out) {
+    const size_t row = (size_t(blockIdx.x) * blockDim.x + threadIdx.x) / 32;
+    if (row >= rows) return;
+    const unsigned lane = threadIdx.x % 32;
+    const uint8_t *codes = weights + row * row_bytes;
+    int32_t sum = 0;
+    // Four consecutive packed bytes contain four adjacent values in each of
+    // four planes. Each warp reuses this word across all four plane dots.
+    for (size_t word = lane; word < row_bytes / 4; word += 32) {
+        const uint32_t packed = reinterpret_cast<const uint32_t *>(codes)[word];
+        const size_t offset = (word / 8) * 32 + word % 8;
+        const int32_t *x = reinterpret_cast<const int32_t *>(activations) + offset;
+        #pragma unroll
+        for (unsigned plane = 0; plane < 4; ++plane) {
+            const uint32_t unpacked = (packed >> (6 - 2 * plane)) & 0x03030303u;
+            sum = __dp4a(static_cast<int32_t>(unpacked), x[plane * 8], sum);
+        }
+    }
+    for (int step = 16; step > 0; step /= 2) {
+        sum += __shfl_down_sync(0xffffffffu, sum, step);
+    }
+    if (lane == 0) {
+        out[row] = __fmul_rn(__fmul_rn(float(sum - activation_sum), activation_scale), weight_scale);
+    }
+}
+
+__global__ void i2_s_batch(const uint8_t *weights, size_t row_bytes, const int8_t *activations,
+    size_t rows, size_t tokens, const RbitnetI2sActivationScale *scales, float weight_scale,
+    float *out) {
+    constexpr unsigned tile = 4;
+    const size_t row = (size_t(blockIdx.x) * blockDim.x + threadIdx.x) / 32;
+    if (row >= rows) return;
+    const unsigned lane = threadIdx.x % 32;
+    const size_t first_token = size_t(blockIdx.y) * tile;
+    const uint32_t *codes = reinterpret_cast<const uint32_t *>(weights + row * row_bytes);
+    int32_t sums[tile] = {};
+    for (size_t word = lane; word < row_bytes / 4; word += 32) {
+        const uint32_t packed = codes[word];
+        const size_t offset = (word / 8) * 32 + word % 8;
+        const int32_t *x = reinterpret_cast<const int32_t *>(activations) + offset;
+        #pragma unroll
+        for (unsigned plane = 0; plane < 4; ++plane) {
+            const int32_t unpacked = static_cast<int32_t>((packed >> (6 - 2 * plane)) & 0x03030303u);
+            #pragma unroll
+            for (unsigned t = 0; t < tile; ++t) {
+                if (first_token + t < tokens) {
+                    sums[t] = __dp4a(unpacked, x[(first_token + t) * row_bytes + plane * 8], sums[t]);
+                }
+            }
+        }
+    }
+    #pragma unroll
+    for (unsigned t = 0; t < tile; ++t) {
+        const size_t token = first_token + t;
+        if (token >= tokens) break;
+        for (int step = 16; step > 0; step /= 2) {
+            sums[t] += __shfl_down_sync(0xffffffffu, sums[t], step);
+        }
+        if (lane == 0) {
+            const auto scale = scales[token];
+            out[token * rows + row] = __fmul_rn(__fmul_rn(float(sums[t] - scale.sum), scale.scale), weight_scale);
+        }
+    }
+}
+
 bool ensure(size_t need, void **ptr, size_t *cap) {
     MemoryCategoryScope category(MemoryScratch);
     if (*cap >= need && *ptr != nullptr) {
@@ -507,6 +573,38 @@ int rbitnet_cuda_tq2_0_matvec(const void *w, size_t row_bytes, const float *x, s
 }
 int rbitnet_cuda_tq2_0_matvec_device(const void *w, size_t row_bytes, const float *x, size_t x_len, size_t ne1, float *y) {
     return launch_device_w(QuantKind::TQ2_0, w, row_bytes, x, x_len, ne1, y);
+}
+int rbitnet_cuda_i2_s_matvec_device(const void *w, size_t row_bytes, const int8_t *x,
+    size_t cols, size_t rows, int32_t activation_sum, float activation_scale,
+    float weight_scale, float *y) {
+    if (!w || !x || !y || !cols || cols % 128 || row_bytes != cols / 4 || !rows) return 1;
+    if (!ensure(cols, reinterpret_cast<void **>(&g_scratch.d_qs), &g_scratch.cap_qs)
+        || !ensure(rows * sizeof(float), reinterpret_cast<void **>(&g_scratch.d_y), &g_scratch.cap_y)) return 2;
+    if (cudaMemcpy(g_scratch.d_qs, x, cols, cudaMemcpyHostToDevice) != cudaSuccess) return 3;
+    i2_s_matvec<<<(rows + 7) / 8, 256>>>(
+        static_cast<const uint8_t *>(w), row_bytes, g_scratch.d_qs, rows,
+        activation_sum, activation_scale, weight_scale, g_scratch.d_y);
+    if (cudaGetLastError() != cudaSuccess) return 4;
+    return cudaMemcpy(y, g_scratch.d_y, rows * sizeof(float), cudaMemcpyDeviceToHost) == cudaSuccess ? 0 : 5;
+}
+int rbitnet_cuda_i2_s_batch_device(const void *w, size_t row_bytes, const int8_t *x,
+    size_t cols, size_t rows, size_t tokens, const RbitnetI2sActivationScale *scales,
+    float weight_scale, float *y) {
+    if (!w || !x || !scales || !y || !cols || cols % 128 || row_bytes != cols / 4
+        || !rows || !tokens || tokens > 256) return 1;
+    const size_t x_bytes = cols * tokens;
+    const size_t scale_bytes = tokens * sizeof(*scales);
+    const size_t y_bytes = rows * tokens * sizeof(float);
+    if (!ensure(x_bytes, reinterpret_cast<void **>(&g_scratch.d_qs), &g_scratch.cap_qs)
+        || !ensure(scale_bytes, reinterpret_cast<void **>(&g_scratch.d_ad), &g_scratch.cap_ad)
+        || !ensure(y_bytes, reinterpret_cast<void **>(&g_scratch.d_y), &g_scratch.cap_y)) return 2;
+    if (cudaMemcpy(g_scratch.d_qs, x, x_bytes, cudaMemcpyHostToDevice) != cudaSuccess
+        || cudaMemcpy(g_scratch.d_ad, scales, scale_bytes, cudaMemcpyHostToDevice) != cudaSuccess) return 3;
+    i2_s_batch<<<dim3((rows + 7) / 8, (tokens + 3) / 4), 256>>>(
+        static_cast<const uint8_t *>(w), row_bytes, g_scratch.d_qs, rows, tokens,
+        reinterpret_cast<const RbitnetI2sActivationScale *>(g_scratch.d_ad), weight_scale, g_scratch.d_y);
+    if (cudaGetLastError() != cudaSuccess) return 4;
+    return cudaMemcpy(y, g_scratch.d_y, y_bytes, cudaMemcpyDeviceToHost) == cudaSuccess ? 0 : 5;
 }
 int rbitnet_cuda_quant_matvec_batch_device(unsigned ty, const void *w, size_t row_bytes,
     const float *x, size_t cols, size_t rows, size_t batches, float *y) {

@@ -67,6 +67,10 @@ pub enum MatrixWeights {
     },
 }
 
+fn use_resident_i2s(ty: u32) -> bool {
+    ty == 36 && std::env::var("RBITNET_I2S_CUDA").as_deref() == Ok("1")
+}
+
 impl MatrixWeights {
     fn matvec_embd_out(&self, x: &[f32], ne0: usize, ne1: usize) -> Result<Vec<f32>> {
         match self {
@@ -98,6 +102,23 @@ impl MatrixWeights {
 
     /// Token-major batch: `xs` is `[n_tokens, ne0]`, result is `[n_tokens, ne1]`.
     fn matvec_batch(&self, xs: &[f32], n_tokens: usize, ne0: usize, ne1: usize) -> Result<Vec<f32>> {
+        if n_tokens > 1 && std::env::var("RBITNET_LLAMA_CUDA_BATCH").as_deref() == Ok("1") {
+            let batch = match self {
+                Self::CudaDense { device, .. } => Some(device.gemm_tokens(xs, n_tokens)),
+                Self::CudaQuant { device, .. } if device.is_device_resident() => {
+                    Some(device.gemm_tokens(xs, n_tokens))
+                }
+                _ => None,
+            };
+            match batch {
+                Some(Ok(out)) => {
+                    crate::perf::record_llama_cuda_batch_projection();
+                    return Ok(out);
+                }
+                Some(Err(error)) => tracing::debug!(%error, "CUDA batch projection fell back to GEMV"),
+                None => {}
+            }
+        }
         match self {
             Self::Quant { archive, tensor } => {
                 matvec_batch_mmap(archive.as_ref(), tensor, xs, n_tokens, ne0, ne1)
@@ -447,7 +468,7 @@ impl LlamaOffloadPlan {
             if t.dimensions.get(1).copied().unwrap_or(0) < plan.min_rows as u64 {
                 return Ok(0);
             }
-            if ggml_type_supports_cuda_quant(t.ggml_type) {
+            if use_resident_i2s(t.ggml_type) || ggml_type_supports_cuda_quant(t.ggml_type) {
                 Ok(archive.tensor_payload(t)?.len())
             } else {
                 t.dimensions
@@ -641,7 +662,7 @@ fn maybe_cuda_quant_or_dense(
     );
     #[cfg(not(feature = "profile-llama"))]
     let force_dense = false;
-    if !force_dense && ggml_type_supports_cuda_quant(tensor.ggml_type) {
+    if !force_dense && (use_resident_i2s(tensor.ggml_type) || ggml_type_supports_cuda_quant(tensor.ggml_type)) {
         let payload = archive.tensor_payload(&tensor)?.to_vec();
         match CudaDeviceQuantMatrix::from_payload(rt, tensor.ggml_type, payload, out_rows, in_cols)
         {

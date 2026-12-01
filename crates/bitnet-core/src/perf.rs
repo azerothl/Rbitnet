@@ -60,6 +60,8 @@ pub struct PerfSnapshot {
     pub gpu_prefill_blocks: u64,
     pub gpu_prefill_tokens: u64,
     pub gpu_quant_gemm_calls: u64,
+    pub llama_cuda_batch_projections: u64,
+    pub i2s_cuda_gemv_calls: u64,
     pub speculative_verify_blocks: u64,
     pub speculative_target_tokens: u64,
     pub speculative_rollbacks: u64,
@@ -127,6 +129,8 @@ struct PerfCounters {
     gpu_prefill_blocks: AtomicU64,
     gpu_prefill_tokens: AtomicU64,
     gpu_quant_gemm_calls: AtomicU64,
+    llama_cuda_batch_projections: AtomicU64,
+    i2s_cuda_gemv_calls: AtomicU64,
     speculative_verify_blocks: AtomicU64,
     speculative_target_tokens: AtomicU64,
     speculative_rollbacks: AtomicU64,
@@ -218,6 +222,14 @@ pub fn record_gpu_transfer(upload_bytes: u64, download_bytes: u64, gemv_calls: u
     p.gpu_download_bytes
         .fetch_add(download_bytes, Ordering::Relaxed);
     p.gpu_gemv_calls.fetch_add(gemv_calls, Ordering::Relaxed);
+}
+
+pub(crate) fn record_llama_cuda_batch_projection() {
+    perf().llama_cuda_batch_projections.fetch_add(1, Ordering::Relaxed);
+}
+
+pub(crate) fn record_i2s_cuda_gemv() {
+    perf().i2s_cuda_gemv_calls.fetch_add(1, Ordering::Relaxed);
 }
 
 /// Routed FFN stages only. Fallback can retain individual GPU projections;
@@ -474,6 +486,8 @@ pub fn snapshot() -> PerfSnapshot {
         gpu_prefill_blocks: p.gpu_prefill_blocks.load(Ordering::Relaxed),
         gpu_prefill_tokens: p.gpu_prefill_tokens.load(Ordering::Relaxed),
         gpu_quant_gemm_calls: p.gpu_quant_gemm_calls.load(Ordering::Relaxed),
+        llama_cuda_batch_projections: p.llama_cuda_batch_projections.load(Ordering::Relaxed),
+        i2s_cuda_gemv_calls: p.i2s_cuda_gemv_calls.load(Ordering::Relaxed),
         speculative_verify_blocks: p.speculative_verify_blocks.load(Ordering::Relaxed),
         speculative_target_tokens: p.speculative_target_tokens.load(Ordering::Relaxed),
         speculative_rollbacks: p.speculative_rollbacks.load(Ordering::Relaxed),
@@ -612,6 +626,16 @@ pub fn prometheus_text() -> String {
         "rbitnet_core_gpu_quant_gemm_calls_total",
         "Shared-weight quantized CUDA matrix projections",
         snap.gpu_quant_gemm_calls
+    );
+    counter!(
+        "rbitnet_core_llama_cuda_batch_projections_total",
+        "Successful CUDA projections over multiple tokens in the host Llama runtime",
+        snap.llama_cuda_batch_projections
+    );
+    counter!(
+        "rbitnet_core_i2s_cuda_gemv_calls_total",
+        "Successful CUDA projections using resident packed I2_S weights",
+        snap.i2s_cuda_gemv_calls
     );
     counter!(
         "rbitnet_core_expert_cache_hits_total",
