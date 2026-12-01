@@ -90,10 +90,10 @@ Single index for **`rbitnet-server`** / **`rbitnet serve`** and **`bitnet-core`*
 | `RBITNET_I2S_CUDA` | off | Experimental compact GPU placement of BitNet I2_S matrices. Uses the CPU i8 activation quantizer and a resident CUDA GEMV. Falls back to CPU if the native symbol or resources are unavailable. |
 | `RBITNET_CUDA_QWEN_FULL` | on | Dense Qwen3.5 CUDA token pipeline (attention, GDN, FFN, output head) when the backend is CUDA, the model is dense, and context capacity is at most 8192. Set `0` to keep the partial path. A missing CUDA library skips the pipeline. |
 | `RBITNET_CUDA_QWEN_PREFILL` | on | Causal dense Qwen block prefill with the full CUDA pipeline, up to 128 tokens and bounded by `RBITNET_PREFILL_CHUNK_TOKENS`. Set `0` to keep the serial GPU pipeline. Batched projections, convolution and GDN scan, last-token logits only, one sync per block. Stops at exact prefix checkpoint boundaries. Old DLL/missing workspace retain the serial GPU pipeline. |
-| `RBITNET_QWEN3_PAGED_Q8` | off | Experimental CPU KV cache for dense Qwen3 with 32-token pages and Q8 encoding. The default cache is dense F32. |
+| `RBITNET_QWEN3_PAGED_Q8` | off | Experimental CPU KV cache for dense Qwen3 with 32-token pages and Q8 encoding. The prototype can change generated text and reduce speed. The default cache is dense F32. |
 | `RBITNET_CPU_SIMD_QUANT` | on | Decode packed weights into AVX2/FMA registers with F16C; `0` restores the older block decoder. Activations remain F32. |
 | `RBITNET_CPU_AVX512` | auto | Use 16-lane kernels when AVX512F/BW are available; `0` uses the 8-lane AVX2 path. |
-| `RBITNET_Q4K_Q8K` | off | Experimental CPU Q4_K GEMV with Q8_K activations and AVX2. Changes numerical rounding and leaves batched prefill on its current kernel. |
+| `RBITNET_Q4K_Q8K` | off | Experimental CPU Q4_K GEMV with Q8_K activations and AVX2. Changes numerical rounding and may change generated text. Leaves batched prefill on its current kernel. |
 | `RBITNET_PROFILE_Q4K_POOL` | off | Time dispatch and completion around the original CPU Q4_K GEMV worker bands. The outside-work counter excludes any scheduling cost hidden by other active workers. |
 | `RAYON_NUM_THREADS` | available CPUs | Also controls the dedicated quantized matvec pool; set before loading a runtime. |
 | `RBITNET_MTP_K` | `1` | Reserved for native multi-token prediction. Values greater than 1 are rejected because no native MTP head is supported. |
