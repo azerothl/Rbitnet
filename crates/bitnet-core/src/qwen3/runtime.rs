@@ -7,6 +7,7 @@ use std::time::Instant;
 
 use rand::rngs::StdRng;
 use rand::SeedableRng;
+use rayon::prelude::*;
 
 use crate::cancel::inference_cancelled;
 use crate::error::{BitNetError, Result};
@@ -16,6 +17,7 @@ use crate::ggml::{
     matvec_ff_mmap, tensor_to_f32,
 };
 use crate::gguf::{GgufArchive, GgufTensorInfo};
+use crate::llama::PagedSeqKv;
 use crate::loaders::prompt_tokenizer::LoadedPromptTokenizer;
 use crate::sampling::{sample_token, SamplingOptions};
 use crate::timings::PhaseTimings;
@@ -54,6 +56,7 @@ pub struct Qwen3Runtime {
     layers: Vec<LayerTensors>,
     k_cache: Vec<Vec<f32>>,
     v_cache: Vec<Vec<f32>>,
+    paged_kv: Option<PagedSeqKv>,
 }
 
 fn must_tensor(archive: &GgufArchive, name: &str) -> Result<GgufTensorInfo> {
@@ -82,6 +85,33 @@ fn rmsnorm(x: &[f32], w: &[f32], eps: f32) -> Result<Vec<f32>> {
         .zip(w.iter())
         .map(|(&xi, &wi)| xi * wi * scale)
         .collect())
+}
+
+fn attend_paged(
+    cache: &PagedSeqKv,
+    layer: usize,
+    q: &[f32],
+    pos: usize,
+    head_dim: usize,
+    n_rep: usize,
+    scale: f32,
+    out: &mut [f32],
+) {
+    out.par_chunks_mut(head_dim).enumerate().for_each(|(head, output)| {
+        let query = &q[head * head_dim..(head + 1) * head_dim];
+        let kv_head = head / n_rep;
+        let mut scores = vec![0.0; pos + 1];
+        let mut decoded = vec![0.0; head_dim];
+        for (t, score) in scores.iter_mut().enumerate() {
+            cache.fill_k_head_values(layer, t, kv_head, head_dim, &mut decoded);
+            *score = crate::ggml::simd::dot(query, &decoded) * scale;
+        }
+        softmax_inplace(&mut scores);
+        for (t, score) in scores.into_iter().enumerate() {
+            cache.fill_v_head_values(layer, t, kv_head, head_dim, &mut decoded);
+            crate::ggml::simd::scale_add(output, &decoded, 1.0, score);
+        }
+    });
 }
 
 fn rmsnorm_inplace(x: &mut [f32], w: &[f32], eps: f32) -> Result<()> {
@@ -580,7 +610,14 @@ impl Qwen3Runtime {
                 ffn_down_gpu: None,
             });
         }
-        if let Some(rt) = qwen3_cuda_runtime() {
+        let paged_q8 = std::env::var("RBITNET_QWEN3_PAGED_Q8").as_deref() == Ok("1");
+        let cuda = qwen3_cuda_runtime();
+        if paged_q8 && cuda.is_some() {
+            return Err(BitNetError::NotImplemented(
+                "RBITNET_QWEN3_PAGED_Q8 requires the CPU backend",
+            ));
+        }
+        if let Some(rt) = cuda {
             for layer in &mut layers {
                 layer.q_gpu = resident_matrix(&rt, &archive, &layer.q);
                 layer.k_gpu = resident_matrix(&rt, &archive, &layer.k);
@@ -603,6 +640,12 @@ impl Qwen3Runtime {
             .ok_or_else(|| BitNetError::Inference("qwen3 KV cache size overflow".into()))?;
         let max_seq = cfg.max_seq;
         let n_layer = cfg.n_layer;
+        let paged_kv = if paged_q8 {
+            Some(PagedSeqKv::new_qwen3_q8(n_layer, stride, max_seq)?)
+        } else {
+            None
+        };
+        let dense_layers = if paged_q8 { 0 } else { n_layer };
         Ok(Self {
             cfg,
             archive,
@@ -611,8 +654,9 @@ impl Qwen3Runtime {
             out_norm,
             out_head,
             layers,
-            k_cache: vec![vec![0f32; max_seq * stride]; n_layer],
-            v_cache: vec![vec![0f32; max_seq * stride]; n_layer],
+            k_cache: vec![vec![0f32; max_seq * stride]; dense_layers],
+            v_cache: vec![vec![0f32; max_seq * stride]; dense_layers],
+            paged_kv,
         })
     }
 
@@ -631,6 +675,9 @@ impl Qwen3Runtime {
         }
         for row in &mut self.v_cache {
             row.fill(0.0);
+        }
+        if let Some(cache) = &mut self.paged_kv {
+            cache.clear();
         }
 
         let t_enc = Instant::now();
@@ -942,26 +989,39 @@ impl Qwen3Runtime {
                     rmsnorm_inplace(s, &k_norm_w, norm_eps)?;
                     rope_apply(s, cos, sin);
                 }
-                let kv_off = pos * kv_stride;
-                self.k_cache[il][kv_off..kv_off + kv_stride].copy_from_slice(k_row);
-                self.v_cache[il][kv_off..kv_off + kv_stride]
-                    .copy_from_slice(&v[i * n_kv..(i + 1) * n_kv]);
+                let v_row = &v[i * n_kv..(i + 1) * n_kv];
+                if let Some(cache) = &mut self.paged_kv {
+                    cache.write_kv_layer(il, pos, k_row, v_row)?;
+                } else {
+                    let kv_off = pos * kv_stride;
+                    self.k_cache[il][kv_off..kv_off + kv_stride].copy_from_slice(k_row);
+                    self.v_cache[il][kv_off..kv_off + kv_stride].copy_from_slice(v_row);
+                }
             }
             let mut attn = vec![0.0f32; n_tokens * n_q];
             let t_attn = Instant::now();
-            attend_chunk(
-                &self.k_cache[il],
-                &self.v_cache[il],
-                &q,
-                base_pos,
-                n_tokens,
-                n_head,
-                head_dim,
-                n_rep,
-                kv_stride,
-                scale,
-                &mut attn,
-            );
+            if let Some(cache) = &self.paged_kv {
+                for (i, (query, output)) in q.chunks_exact(n_q)
+                    .zip(attn.chunks_exact_mut(n_q))
+                    .enumerate()
+                {
+                    attend_paged(cache, il, query, base_pos + i, head_dim, n_rep, scale, output);
+                }
+            } else {
+                attend_chunk(
+                    &self.k_cache[il],
+                    &self.v_cache[il],
+                    &q,
+                    base_pos,
+                    n_tokens,
+                    n_head,
+                    head_dim,
+                    n_rep,
+                    kv_stride,
+                    scale,
+                    &mut attn,
+                );
+            }
             attn_ns += t_attn.elapsed().as_nanos();
             let o_info = self.layers[il].o.clone();
             let o_gpu = self.layers[il].o_gpu.clone();
@@ -1072,23 +1132,27 @@ impl Qwen3Runtime {
                 rope_inplace(s, pos, &rope_inv);
             }
 
-            let kv_off = pos * kv_stride;
-            self.k_cache[il][kv_off..kv_off + kv_stride].copy_from_slice(&k);
-            self.v_cache[il][kv_off..kv_off + kv_stride].copy_from_slice(&v);
-
             let mut attn_out = vec![0f32; n_q];
-            attend_cached(
-                &self.k_cache[il],
-                &self.v_cache[il],
-                &q,
-                pos,
-                cfg.n_head,
-                cfg.head_dim,
-                n_rep,
-                kv_stride,
-                scale,
-                &mut attn_out,
-            );
+            if let Some(cache) = &mut self.paged_kv {
+                cache.write_kv_layer(il, pos, &k, &v)?;
+                attend_paged(cache, il, &q, pos, cfg.head_dim, n_rep, scale, &mut attn_out);
+            } else {
+                let kv_off = pos * kv_stride;
+                self.k_cache[il][kv_off..kv_off + kv_stride].copy_from_slice(&k);
+                self.v_cache[il][kv_off..kv_off + kv_stride].copy_from_slice(&v);
+                attend_cached(
+                    &self.k_cache[il],
+                    &self.v_cache[il],
+                    &q,
+                    pos,
+                    cfg.n_head,
+                    cfg.head_dim,
+                    n_rep,
+                    kv_stride,
+                    scale,
+                    &mut attn_out,
+                );
+            }
 
             let y = matvec_out(archive, &layer.o, &attn_out, n_q, cfg.n_embd)?;
             for i in 0..cfg.n_embd {
@@ -1123,6 +1187,9 @@ impl Qwen3Runtime {
         }
         for row in &mut self.v_cache {
             row.fill(0.0);
+        }
+        if let Some(cache) = &mut self.paged_kv {
+            cache.clear();
         }
         let prompt_ids = self.tokenizer.encode_ids(prompt, true)?;
         if prompt_ids.is_empty() {
@@ -1198,6 +1265,36 @@ mod tests {
         }
         u32_le(w, 0)?;
         u64_le(w, 0)
+    }
+
+    #[test]
+    fn paged_q8_attention_preserves_causal_gqa_across_page_boundaries() {
+        let head_dim = 32;
+        let n_rep = 2;
+        let kv_stride = 64;
+        let seq = 34;
+        let mut paged = PagedSeqKv::new_qwen3_q8(1, kv_stride, seq).unwrap();
+        let keys: Vec<_> = (0..seq * kv_stride).map(|i| (i % 7) as f32 * 0.125).collect();
+        let vals: Vec<_> = (0..seq * kv_stride).map(|i| (i % 5) as f32 * 0.25).collect();
+        for (t, (key, value)) in keys.chunks_exact(kv_stride).zip(vals.chunks_exact(kv_stride)).enumerate() {
+            paged.write_kv_layer(0, t, key, value).unwrap();
+        }
+        let query = vec![0.125; 4 * head_dim];
+        for pos in [0, 30, 31, 32, 33] {
+            let mut reference = vec![0.0; query.len()];
+            let mut actual = vec![0.0; query.len()];
+            attend_cached(
+                &keys, &vals, &query, pos, 4, head_dim, n_rep, kv_stride, 1.0, &mut reference,
+            );
+            attend_paged(&paged, 0, &query, pos, head_dim, n_rep, 1.0, &mut actual);
+            assert!(reference.iter().zip(actual).all(|(a, b)| (a - b).abs() < 0.01));
+        }
+        paged.clear();
+        let zero = vec![0.0; kv_stride];
+        paged.write_kv_layer(0, 0, &zero, &zero).unwrap();
+        let mut actual = vec![0.0; query.len()];
+        attend_paged(&paged, 0, &query, 0, head_dim, n_rep, 1.0, &mut actual);
+        assert!(actual.iter().all(|&x| x == 0.0));
     }
 
     #[test]
