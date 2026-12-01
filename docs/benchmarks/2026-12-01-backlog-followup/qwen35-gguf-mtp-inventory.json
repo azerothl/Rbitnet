@@ -1,0 +1,70 @@
+{
+  "mtp-Qwen3.5-4B-Q4_0.gguf": {
+    "metadata": {
+      "general.architecture": "qwen35",
+      "general.name": "Qwen3.5-4B",
+      "qwen35.block_count": 33,
+      "qwen35.embedding_length": 2560,
+      "qwen35.nextn_predict_layers": 1,
+      "tokenizer.ggml.model": "gpt2",
+      "tokenizer.ggml.pre": "qwen35",
+      "tokenizer.ggml.tokens": {
+        "count": 248320,
+        "sha256": "b7f4906b5bf6a845baf3f41fdcdcd70f0f2f234eb702aabb830ce1536604e5d6"
+      },
+      "tokenizer.ggml.merges": {
+        "count": 247587,
+        "sha256": "a03ec8e1a8fc69401c889dcbe881f59aa304a924aeb9e6a18e991d3ce771e218"
+      },
+      "tokenizer.ggml.eos_token_id": 248046
+    },
+    "tensor_types": {
+      "0": 8,
+      "2": 9
+    },
+    "mtp_tensors": {
+      "blk.32.nextn.eh_proj.weight": [
+        5120,
+        2560
+      ],
+      "blk.32.nextn.enorm.weight": [
+        2560
+      ],
+      "blk.32.nextn.hnorm.weight": [
+        2560
+      ],
+      "blk.32.nextn.shared_head_norm.weight": [
+        2560
+      ]
+    },
+    "tensor_count": 17,
+    "header_read": 10943929
+  },
+  "Qwen3.5-4B-Q4_K_M.gguf": {
+    "metadata": {
+      "general.architecture": "qwen35",
+      "general.name": "Qwen3.5-4B",
+      "qwen35.block_count": 32,
+      "qwen35.embedding_length": 2560,
+      "tokenizer.ggml.model": "gpt2",
+      "tokenizer.ggml.pre": "qwen35",
+      "tokenizer.ggml.tokens": {
+        "count": 248320,
+        "sha256": "b7f4906b5bf6a845baf3f41fdcdcd70f0f2f234eb702aabb830ce1536604e5d6"
+      },
+      "tokenizer.ggml.merges": {
+        "count": 247587,
+        "sha256": "a03ec8e1a8fc69401c889dcbe881f59aa304a924aeb9e6a18e991d3ce771e218"
+      },
+      "tokenizer.ggml.eos_token_id": 248046
+    },
+    "tensor_types": {
+      "0": 177,
+      "12": 97,
+      "8": 152
+    },
+    "mtp_tensors": {},
+    "tensor_count": 426,
+    "header_read": 10967991
+  }
+}

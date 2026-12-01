@@ -1,0 +1,658 @@
+{
+  "cpu": {
+    "metadata": {
+      "platform": "Windows-11-10.0.26320-SP0",
+      "hashes": {
+        "server": "6333e2afabaf8c326ddde151e8ad5715edde830e8fb08f496e579cc45e6ef692",
+        "gguf": "4221b252fdd5fd25e15847adfeb5ee88886506ba50b8a34548374492884c2162",
+        "tokenizer": "5f51cbc4bf6932b07d2343850604db61aa9ae0561a5117a56a672a6e53d41239",
+        "prompts": "4d0ccdbfe23a944e1b7fb3398ae7af6203e93588998ad4d4e14e700cbb8cea82",
+        "cuda_library": "68786ee74dae364fd518e5dad0ea0aef5b22978b39e27a170671f9705c82fcef"
+      }
+    },
+    "backend": "cpu",
+    "backend_accelerated": false,
+    "rows": {
+      "short": [
+        {
+          "wall_ms": 1657.1122999994259,
+          "usage": {
+            "completion_tokens": 32,
+            "prompt_tokens": 61,
+            "total_tokens": 93
+          },
+          "text": ": 0: cedar box, glass lamp, river stone, copper key.\nItem 2: 0: 0, glass lamp, river stone,",
+          "finish_reason": "length",
+          "text_sha256": "6f976d622d2795c6a1c961bee6383c398923b8e01bce993ca05df9948ed674a7",
+          "rss_bytes": 3194777600,
+          "delta": {
+            "rbitnet_inference_prefill_ms_sum": 635,
+            "rbitnet_inference_decode_ms_sum": 968,
+            "rbitnet_core_gpu_gemv_calls_total": 0,
+            "rbitnet_core_gpu_upload_bytes_total": 0,
+            "rbitnet_core_gpu_download_bytes_total": 0,
+            "rbitnet_core_llama_cuda_batch_projections_total": 0,
+            "rbitnet_core_i2s_cuda_gemv_calls_total": 0,
+            "rbitnet_core_prefix_cache_hits_total": 0,
+            "rbitnet_core_q4k_pool_ns_total": 0,
+            "rbitnet_core_q4k_pool_outside_work_ns_total": 0
+          }
+        },
+        {
+          "wall_ms": 1684.1830000012123,
+          "usage": {
+            "completion_tokens": 32,
+            "prompt_tokens": 61,
+            "total_tokens": 93
+          },
+          "text": ": 0: cedar box, glass lamp, river stone, copper key.\nItem 2: 0: 0, glass lamp, river stone,",
+          "finish_reason": "length",
+          "text_sha256": "6f976d622d2795c6a1c961bee6383c398923b8e01bce993ca05df9948ed674a7",
+          "rss_bytes": 3195105280,
+          "delta": {
+            "rbitnet_inference_prefill_ms_sum": 633,
+            "rbitnet_inference_decode_ms_sum": 1002,
+            "rbitnet_core_gpu_gemv_calls_total": 0,
+            "rbitnet_core_gpu_upload_bytes_total": 0,
+            "rbitnet_core_gpu_download_bytes_total": 0,
+            "rbitnet_core_llama_cuda_batch_projections_total": 0,
+            "rbitnet_core_i2s_cuda_gemv_calls_total": 0,
+            "rbitnet_core_prefix_cache_hits_total": 0,
+            "rbitnet_core_q4k_pool_ns_total": 0,
+            "rbitnet_core_q4k_pool_outside_work_ns_total": 0
+          }
+        },
+        {
+          "wall_ms": 1656.323600000178,
+          "usage": {
+            "completion_tokens": 32,
+            "prompt_tokens": 61,
+            "total_tokens": 93
+          },
+          "text": ": 0: cedar box, glass lamp, river stone, copper key.\nItem 2: 0: 0, glass lamp, river stone,",
+          "finish_reason": "length",
+          "text_sha256": "6f976d622d2795c6a1c961bee6383c398923b8e01bce993ca05df9948ed674a7",
+          "rss_bytes": 3195416576,
+          "delta": {
+            "rbitnet_inference_prefill_ms_sum": 621,
+            "rbitnet_inference_decode_ms_sum": 987,
+            "rbitnet_core_gpu_gemv_calls_total": 0,
+            "rbitnet_core_gpu_upload_bytes_total": 0,
+            "rbitnet_core_gpu_download_bytes_total": 0,
+            "rbitnet_core_llama_cuda_batch_projections_total": 0,
+            "rbitnet_core_i2s_cuda_gemv_calls_total": 0,
+            "rbitnet_core_prefix_cache_hits_total": 0,
+            "rbitnet_core_q4k_pool_ns_total": 0,
+            "rbitnet_core_q4k_pool_outside_work_ns_total": 0
+          }
+        }
+      ],
+      "long": [
+        {
+          "wall_ms": 14503.486599998723,
+          "usage": {
+            "completion_tokens": 32,
+            "prompt_tokens": 381,
+            "total_tokens": 413
+          },
+          "text": ": cedar box, glass lamp, river stone, copper key.\nItem 7: cedar box, glass lamp, river stone, copper key.\nItem 8",
+          "finish_reason": "length",
+          "text_sha256": "5513d09cb0c568fc43136394c24ddf6e143f4c2ebc6310572b4f3015d44bcddc",
+          "rss_bytes": 3197206528,
+          "delta": {
+            "rbitnet_inference_prefill_ms_sum": 4476,
+            "rbitnet_inference_decode_ms_sum": 9978,
+            "rbitnet_core_gpu_gemv_calls_total": 0,
+            "rbitnet_core_gpu_upload_bytes_total": 0,
+            "rbitnet_core_gpu_download_bytes_total": 0,
+            "rbitnet_core_llama_cuda_batch_projections_total": 0,
+            "rbitnet_core_i2s_cuda_gemv_calls_total": 0,
+            "rbitnet_core_prefix_cache_hits_total": 0,
+            "rbitnet_core_q4k_pool_ns_total": 0,
+            "rbitnet_core_q4k_pool_outside_work_ns_total": 0
+          }
+        },
+        {
+          "wall_ms": 51373.400699998456,
+          "usage": {
+            "completion_tokens": 32,
+            "prompt_tokens": 381,
+            "total_tokens": 413
+          },
+          "text": ": cedar box, glass lamp, river stone, copper key.\nItem 7: cedar box, glass lamp, river stone, copper key.\nItem 8",
+          "finish_reason": "length",
+          "text_sha256": "5513d09cb0c568fc43136394c24ddf6e143f4c2ebc6310572b4f3015d44bcddc",
+          "rss_bytes": 3196604416,
+          "delta": {
+            "rbitnet_inference_prefill_ms_sum": 35804,
+            "rbitnet_inference_decode_ms_sum": 15516,
+            "rbitnet_core_gpu_gemv_calls_total": 0,
+            "rbitnet_core_gpu_upload_bytes_total": 0,
+            "rbitnet_core_gpu_download_bytes_total": 0,
+            "rbitnet_core_llama_cuda_batch_projections_total": 0,
+            "rbitnet_core_i2s_cuda_gemv_calls_total": 0,
+            "rbitnet_core_prefix_cache_hits_total": 0,
+            "rbitnet_core_q4k_pool_ns_total": 0,
+            "rbitnet_core_q4k_pool_outside_work_ns_total": 0
+          }
+        },
+        {
+          "wall_ms": 22973.827199999505,
+          "usage": {
+            "completion_tokens": 32,
+            "prompt_tokens": 381,
+            "total_tokens": 413
+          },
+          "text": ": cedar box, glass lamp, river stone, copper key.\nItem 7: cedar box, glass lamp, river stone, copper key.\nItem 8",
+          "finish_reason": "length",
+          "text_sha256": "5513d09cb0c568fc43136394c24ddf6e143f4c2ebc6310572b4f3015d44bcddc",
+          "rss_bytes": 3196690432,
+          "delta": {
+            "rbitnet_inference_prefill_ms_sum": 21558,
+            "rbitnet_inference_decode_ms_sum": 1333,
+            "rbitnet_core_gpu_gemv_calls_total": 0,
+            "rbitnet_core_gpu_upload_bytes_total": 0,
+            "rbitnet_core_gpu_download_bytes_total": 0,
+            "rbitnet_core_llama_cuda_batch_projections_total": 0,
+            "rbitnet_core_i2s_cuda_gemv_calls_total": 0,
+            "rbitnet_core_prefix_cache_hits_total": 0,
+            "rbitnet_core_q4k_pool_ns_total": 0,
+            "rbitnet_core_q4k_pool_outside_work_ns_total": 0
+          }
+        }
+      ]
+    }
+  },
+  "cuda-i2s-batch": {
+    "metadata": {
+      "platform": "Windows-11-10.0.26320-SP0",
+      "hashes": {
+        "server": "6333e2afabaf8c326ddde151e8ad5715edde830e8fb08f496e579cc45e6ef692",
+        "gguf": "4221b252fdd5fd25e15847adfeb5ee88886506ba50b8a34548374492884c2162",
+        "tokenizer": "5f51cbc4bf6932b07d2343850604db61aa9ae0561a5117a56a672a6e53d41239",
+        "prompts": "4d0ccdbfe23a944e1b7fb3398ae7af6203e93588998ad4d4e14e700cbb8cea82",
+        "cuda_library": "68786ee74dae364fd518e5dad0ea0aef5b22978b39e27a170671f9705c82fcef"
+      }
+    },
+    "backend": "cuda",
+    "backend_accelerated": true,
+    "rows": {
+      "short": [
+        {
+          "wall_ms": 1250.8177000017895,
+          "usage": {
+            "completion_tokens": 32,
+            "prompt_tokens": 61,
+            "total_tokens": 93
+          },
+          "text": ": 0: cedar box, glass lamp, river stone, copper key.\nItem 2: 0: 0, glass lamp, river stone,",
+          "finish_reason": "length",
+          "text_sha256": "6f976d622d2795c6a1c961bee6383c398923b8e01bce993ca05df9948ed674a7",
+          "rss_bytes": 4023308288,
+          "delta": {
+            "rbitnet_inference_prefill_ms_sum": 398,
+            "rbitnet_inference_decode_ms_sum": 803,
+            "rbitnet_core_gpu_gemv_calls_total": 6510,
+            "rbitnet_core_gpu_upload_bytes_total": 61573200,
+            "rbitnet_core_gpu_download_bytes_total": 251535360,
+            "rbitnet_core_llama_cuda_batch_projections_total": 210,
+            "rbitnet_core_i2s_cuda_gemv_calls_total": 6510,
+            "rbitnet_core_prefix_cache_hits_total": 0,
+            "rbitnet_core_q4k_pool_ns_total": 0,
+            "rbitnet_core_q4k_pool_outside_work_ns_total": 0
+          }
+        },
+        {
+          "wall_ms": 1171.0937999996531,
+          "usage": {
+            "completion_tokens": 32,
+            "prompt_tokens": 61,
+            "total_tokens": 93
+          },
+          "text": ": 0: cedar box, glass lamp, river stone, copper key.\nItem 2: 0: 0, glass lamp, river stone,",
+          "finish_reason": "length",
+          "text_sha256": "6f976d622d2795c6a1c961bee6383c398923b8e01bce993ca05df9948ed674a7",
+          "rss_bytes": 4024221696,
+          "delta": {
+            "rbitnet_inference_prefill_ms_sum": 406,
+            "rbitnet_inference_decode_ms_sum": 731,
+            "rbitnet_core_gpu_gemv_calls_total": 6510,
+            "rbitnet_core_gpu_upload_bytes_total": 61573200,
+            "rbitnet_core_gpu_download_bytes_total": 251535360,
+            "rbitnet_core_llama_cuda_batch_projections_total": 210,
+            "rbitnet_core_i2s_cuda_gemv_calls_total": 6510,
+            "rbitnet_core_prefix_cache_hits_total": 0,
+            "rbitnet_core_q4k_pool_ns_total": 0,
+            "rbitnet_core_q4k_pool_outside_work_ns_total": 0
+          }
+        },
+        {
+          "wall_ms": 1221.4277000020957,
+          "usage": {
+            "completion_tokens": 32,
+            "prompt_tokens": 61,
+            "total_tokens": 93
+          },
+          "text": ": 0: cedar box, glass lamp, river stone, copper key.\nItem 2: 0: 0, glass lamp, river stone,",
+          "finish_reason": "length",
+          "text_sha256": "6f976d622d2795c6a1c961bee6383c398923b8e01bce993ca05df9948ed674a7",
+          "rss_bytes": 4019826688,
+          "delta": {
+            "rbitnet_inference_prefill_ms_sum": 388,
+            "rbitnet_inference_decode_ms_sum": 786,
+            "rbitnet_core_gpu_gemv_calls_total": 6510,
+            "rbitnet_core_gpu_upload_bytes_total": 61573200,
+            "rbitnet_core_gpu_download_bytes_total": 251535360,
+            "rbitnet_core_llama_cuda_batch_projections_total": 210,
+            "rbitnet_core_i2s_cuda_gemv_calls_total": 6510,
+            "rbitnet_core_prefix_cache_hits_total": 0,
+            "rbitnet_core_q4k_pool_ns_total": 0,
+            "rbitnet_core_q4k_pool_outside_work_ns_total": 0
+          }
+        }
+      ],
+      "long": [
+        {
+          "wall_ms": 3850.4351999981736,
+          "usage": {
+            "completion_tokens": 32,
+            "prompt_tokens": 381,
+            "total_tokens": 413
+          },
+          "text": ": cedar box, glass lamp, river stone, copper key.\nItem 7: cedar box, glass lamp, river stone, copper key.\nItem 8",
+          "finish_reason": "length",
+          "text_sha256": "5513d09cb0c568fc43136394c24ddf6e143f4c2ebc6310572b4f3015d44bcddc",
+          "rss_bytes": 4023480320,
+          "delta": {
+            "rbitnet_inference_prefill_ms_sum": 2812,
+            "rbitnet_inference_decode_ms_sum": 1006,
+            "rbitnet_core_gpu_gemv_calls_total": 6510,
+            "rbitnet_core_gpu_upload_bytes_total": 275922000,
+            "rbitnet_core_gpu_download_bytes_total": 1126440960,
+            "rbitnet_core_llama_cuda_batch_projections_total": 630,
+            "rbitnet_core_i2s_cuda_gemv_calls_total": 6510,
+            "rbitnet_core_prefix_cache_hits_total": 0,
+            "rbitnet_core_q4k_pool_ns_total": 0,
+            "rbitnet_core_q4k_pool_outside_work_ns_total": 0
+          }
+        },
+        {
+          "wall_ms": 4495.089800002461,
+          "usage": {
+            "completion_tokens": 32,
+            "prompt_tokens": 381,
+            "total_tokens": 413
+          },
+          "text": ": cedar box, glass lamp, river stone, copper key.\nItem 7: cedar box, glass lamp, river stone, copper key.\nItem 8",
+          "finish_reason": "length",
+          "text_sha256": "5513d09cb0c568fc43136394c24ddf6e143f4c2ebc6310572b4f3015d44bcddc",
+          "rss_bytes": 4024238080,
+          "delta": {
+            "rbitnet_inference_prefill_ms_sum": 3307,
+            "rbitnet_inference_decode_ms_sum": 1132,
+            "rbitnet_core_gpu_gemv_calls_total": 6510,
+            "rbitnet_core_gpu_upload_bytes_total": 275922000,
+            "rbitnet_core_gpu_download_bytes_total": 1126440960,
+            "rbitnet_core_llama_cuda_batch_projections_total": 630,
+            "rbitnet_core_i2s_cuda_gemv_calls_total": 6510,
+            "rbitnet_core_prefix_cache_hits_total": 0,
+            "rbitnet_core_q4k_pool_ns_total": 0,
+            "rbitnet_core_q4k_pool_outside_work_ns_total": 0
+          }
+        },
+        {
+          "wall_ms": 4514.363300000696,
+          "usage": {
+            "completion_tokens": 32,
+            "prompt_tokens": 381,
+            "total_tokens": 413
+          },
+          "text": ": cedar box, glass lamp, river stone, copper key.\nItem 7: cedar box, glass lamp, river stone, copper key.\nItem 8",
+          "finish_reason": "length",
+          "text_sha256": "5513d09cb0c568fc43136394c24ddf6e143f4c2ebc6310572b4f3015d44bcddc",
+          "rss_bytes": 4024307712,
+          "delta": {
+            "rbitnet_inference_prefill_ms_sum": 3261,
+            "rbitnet_inference_decode_ms_sum": 1197,
+            "rbitnet_core_gpu_gemv_calls_total": 6510,
+            "rbitnet_core_gpu_upload_bytes_total": 275922000,
+            "rbitnet_core_gpu_download_bytes_total": 1126440960,
+            "rbitnet_core_llama_cuda_batch_projections_total": 630,
+            "rbitnet_core_i2s_cuda_gemv_calls_total": 6510,
+            "rbitnet_core_prefix_cache_hits_total": 0,
+            "rbitnet_core_q4k_pool_ns_total": 0,
+            "rbitnet_core_q4k_pool_outside_work_ns_total": 0
+          }
+        }
+      ]
+    }
+  },
+  "cuda-i2s": {
+    "metadata": {
+      "platform": "Windows-11-10.0.26320-SP0",
+      "hashes": {
+        "server": "6333e2afabaf8c326ddde151e8ad5715edde830e8fb08f496e579cc45e6ef692",
+        "gguf": "4221b252fdd5fd25e15847adfeb5ee88886506ba50b8a34548374492884c2162",
+        "tokenizer": "5f51cbc4bf6932b07d2343850604db61aa9ae0561a5117a56a672a6e53d41239",
+        "prompts": "4d0ccdbfe23a944e1b7fb3398ae7af6203e93588998ad4d4e14e700cbb8cea82",
+        "cuda_library": "68786ee74dae364fd518e5dad0ea0aef5b22978b39e27a170671f9705c82fcef"
+      }
+    },
+    "backend": "cuda",
+    "backend_accelerated": true,
+    "rows": {
+      "short": [
+        {
+          "wall_ms": 1781.362399997306,
+          "usage": {
+            "completion_tokens": 32,
+            "prompt_tokens": 61,
+            "total_tokens": 93
+          },
+          "text": ": 0: cedar box, glass lamp, river stone, copper key.\nItem 2: 0: 0, glass lamp, river stone,",
+          "finish_reason": "length",
+          "text_sha256": "6f976d622d2795c6a1c961bee6383c398923b8e01bce993ca05df9948ed674a7",
+          "rss_bytes": 4020977664,
+          "delta": {
+            "rbitnet_inference_prefill_ms_sum": 936,
+            "rbitnet_inference_decode_ms_sum": 797,
+            "rbitnet_core_gpu_gemv_calls_total": 19320,
+            "rbitnet_core_gpu_upload_bytes_total": 61470720,
+            "rbitnet_core_gpu_download_bytes_total": 251535360,
+            "rbitnet_core_llama_cuda_batch_projections_total": 0,
+            "rbitnet_core_i2s_cuda_gemv_calls_total": 19320,
+            "rbitnet_core_prefix_cache_hits_total": 0,
+            "rbitnet_core_q4k_pool_ns_total": 0,
+            "rbitnet_core_q4k_pool_outside_work_ns_total": 0
+          }
+        },
+        {
+          "wall_ms": 1764.106399998127,
+          "usage": {
+            "completion_tokens": 32,
+            "prompt_tokens": 61,
+            "total_tokens": 93
+          },
+          "text": ": 0: cedar box, glass lamp, river stone, copper key.\nItem 2: 0: 0, glass lamp, river stone,",
+          "finish_reason": "length",
+          "text_sha256": "6f976d622d2795c6a1c961bee6383c398923b8e01bce993ca05df9948ed674a7",
+          "rss_bytes": 4022550528,
+          "delta": {
+            "rbitnet_inference_prefill_ms_sum": 945,
+            "rbitnet_inference_decode_ms_sum": 785,
+            "rbitnet_core_gpu_gemv_calls_total": 19320,
+            "rbitnet_core_gpu_upload_bytes_total": 61470720,
+            "rbitnet_core_gpu_download_bytes_total": 251535360,
+            "rbitnet_core_llama_cuda_batch_projections_total": 0,
+            "rbitnet_core_i2s_cuda_gemv_calls_total": 19320,
+            "rbitnet_core_prefix_cache_hits_total": 0,
+            "rbitnet_core_q4k_pool_ns_total": 0,
+            "rbitnet_core_q4k_pool_outside_work_ns_total": 0
+          }
+        },
+        {
+          "wall_ms": 1810.8400000019174,
+          "usage": {
+            "completion_tokens": 32,
+            "prompt_tokens": 61,
+            "total_tokens": 93
+          },
+          "text": ": 0: cedar box, glass lamp, river stone, copper key.\nItem 2: 0: 0, glass lamp, river stone,",
+          "finish_reason": "length",
+          "text_sha256": "6f976d622d2795c6a1c961bee6383c398923b8e01bce993ca05df9948ed674a7",
+          "rss_bytes": 4022571008,
+          "delta": {
+            "rbitnet_inference_prefill_ms_sum": 880,
+            "rbitnet_inference_decode_ms_sum": 872,
+            "rbitnet_core_gpu_gemv_calls_total": 19320,
+            "rbitnet_core_gpu_upload_bytes_total": 61470720,
+            "rbitnet_core_gpu_download_bytes_total": 251535360,
+            "rbitnet_core_llama_cuda_batch_projections_total": 0,
+            "rbitnet_core_i2s_cuda_gemv_calls_total": 19320,
+            "rbitnet_core_prefix_cache_hits_total": 0,
+            "rbitnet_core_q4k_pool_ns_total": 0,
+            "rbitnet_core_q4k_pool_outside_work_ns_total": 0
+          }
+        }
+      ],
+      "long": [
+        {
+          "wall_ms": 8942.667999999685,
+          "usage": {
+            "completion_tokens": 32,
+            "prompt_tokens": 381,
+            "total_tokens": 413
+          },
+          "text": ": cedar box, glass lamp, river stone, copper key.\nItem 7: cedar box, glass lamp, river stone, copper key.\nItem 8",
+          "finish_reason": "length",
+          "text_sha256": "5513d09cb0c568fc43136394c24ddf6e143f4c2ebc6310572b4f3015d44bcddc",
+          "rss_bytes": 4022714368,
+          "delta": {
+            "rbitnet_inference_prefill_ms_sum": 7371,
+            "rbitnet_inference_decode_ms_sum": 1520,
+            "rbitnet_core_gpu_gemv_calls_total": 86520,
+            "rbitnet_core_gpu_upload_bytes_total": 275281920,
+            "rbitnet_core_gpu_download_bytes_total": 1126440960,
+            "rbitnet_core_llama_cuda_batch_projections_total": 0,
+            "rbitnet_core_i2s_cuda_gemv_calls_total": 86520,
+            "rbitnet_core_prefix_cache_hits_total": 0,
+            "rbitnet_core_q4k_pool_ns_total": 0,
+            "rbitnet_core_q4k_pool_outside_work_ns_total": 0
+          }
+        },
+        {
+          "wall_ms": 8780.178400000295,
+          "usage": {
+            "completion_tokens": 32,
+            "prompt_tokens": 381,
+            "total_tokens": 413
+          },
+          "text": ": cedar box, glass lamp, river stone, copper key.\nItem 7: cedar box, glass lamp, river stone, copper key.\nItem 8",
+          "finish_reason": "length",
+          "text_sha256": "5513d09cb0c568fc43136394c24ddf6e143f4c2ebc6310572b4f3015d44bcddc",
+          "rss_bytes": 4022743040,
+          "delta": {
+            "rbitnet_inference_prefill_ms_sum": 7357,
+            "rbitnet_inference_decode_ms_sum": 1374,
+            "rbitnet_core_gpu_gemv_calls_total": 86520,
+            "rbitnet_core_gpu_upload_bytes_total": 275281920,
+            "rbitnet_core_gpu_download_bytes_total": 1126440960,
+            "rbitnet_core_llama_cuda_batch_projections_total": 0,
+            "rbitnet_core_i2s_cuda_gemv_calls_total": 86520,
+            "rbitnet_core_prefix_cache_hits_total": 0,
+            "rbitnet_core_q4k_pool_ns_total": 0,
+            "rbitnet_core_q4k_pool_outside_work_ns_total": 0
+          }
+        },
+        {
+          "wall_ms": 8905.112700002064,
+          "usage": {
+            "completion_tokens": 32,
+            "prompt_tokens": 381,
+            "total_tokens": 413
+          },
+          "text": ": cedar box, glass lamp, river stone, copper key.\nItem 7: cedar box, glass lamp, river stone, copper key.\nItem 8",
+          "finish_reason": "length",
+          "text_sha256": "5513d09cb0c568fc43136394c24ddf6e143f4c2ebc6310572b4f3015d44bcddc",
+          "rss_bytes": 4022796288,
+          "delta": {
+            "rbitnet_inference_prefill_ms_sum": 7436,
+            "rbitnet_inference_decode_ms_sum": 1417,
+            "rbitnet_core_gpu_gemv_calls_total": 86520,
+            "rbitnet_core_gpu_upload_bytes_total": 275281920,
+            "rbitnet_core_gpu_download_bytes_total": 1126440960,
+            "rbitnet_core_llama_cuda_batch_projections_total": 0,
+            "rbitnet_core_i2s_cuda_gemv_calls_total": 86520,
+            "rbitnet_core_prefix_cache_hits_total": 0,
+            "rbitnet_core_q4k_pool_ns_total": 0,
+            "rbitnet_core_q4k_pool_outside_work_ns_total": 0
+          }
+        }
+      ]
+    }
+  },
+  "cpu-avx512": {
+    "metadata": {
+      "platform": "Windows-11-10.0.26320-SP0",
+      "hashes": {
+        "server": "6333e2afabaf8c326ddde151e8ad5715edde830e8fb08f496e579cc45e6ef692",
+        "gguf": "4221b252fdd5fd25e15847adfeb5ee88886506ba50b8a34548374492884c2162",
+        "tokenizer": "5f51cbc4bf6932b07d2343850604db61aa9ae0561a5117a56a672a6e53d41239",
+        "prompts": "4d0ccdbfe23a944e1b7fb3398ae7af6203e93588998ad4d4e14e700cbb8cea82",
+        "cuda_library": "68786ee74dae364fd518e5dad0ea0aef5b22978b39e27a170671f9705c82fcef"
+      }
+    },
+    "backend": "cpu",
+    "backend_accelerated": false,
+    "rows": {
+      "short": [
+        {
+          "wall_ms": 2069.6312000000034,
+          "usage": {
+            "completion_tokens": 32,
+            "prompt_tokens": 61,
+            "total_tokens": 93
+          },
+          "text": ": 0: cedar box, glass lamp, river stone, copper key.\nItem 2: 0: 0, glass lamp, river stone,",
+          "finish_reason": "length",
+          "text_sha256": "6f976d622d2795c6a1c961bee6383c398923b8e01bce993ca05df9948ed674a7",
+          "rss_bytes": 3196366848,
+          "delta": {
+            "rbitnet_inference_prefill_ms_sum": 759,
+            "rbitnet_inference_decode_ms_sum": 1262,
+            "rbitnet_core_gpu_gemv_calls_total": 0,
+            "rbitnet_core_gpu_upload_bytes_total": 0,
+            "rbitnet_core_gpu_download_bytes_total": 0,
+            "rbitnet_core_llama_cuda_batch_projections_total": 0,
+            "rbitnet_core_i2s_cuda_gemv_calls_total": 0,
+            "rbitnet_core_prefix_cache_hits_total": 0,
+            "rbitnet_core_q4k_pool_ns_total": 0,
+            "rbitnet_core_q4k_pool_outside_work_ns_total": 0
+          }
+        },
+        {
+          "wall_ms": 2181.6760000001523,
+          "usage": {
+            "completion_tokens": 32,
+            "prompt_tokens": 61,
+            "total_tokens": 93
+          },
+          "text": ": 0: cedar box, glass lamp, river stone, copper key.\nItem 2: 0: 0, glass lamp, river stone,",
+          "finish_reason": "length",
+          "text_sha256": "6f976d622d2795c6a1c961bee6383c398923b8e01bce993ca05df9948ed674a7",
+          "rss_bytes": 3195105280,
+          "delta": {
+            "rbitnet_inference_prefill_ms_sum": 998,
+            "rbitnet_inference_decode_ms_sum": 1142,
+            "rbitnet_core_gpu_gemv_calls_total": 0,
+            "rbitnet_core_gpu_upload_bytes_total": 0,
+            "rbitnet_core_gpu_download_bytes_total": 0,
+            "rbitnet_core_llama_cuda_batch_projections_total": 0,
+            "rbitnet_core_i2s_cuda_gemv_calls_total": 0,
+            "rbitnet_core_prefix_cache_hits_total": 0,
+            "rbitnet_core_q4k_pool_ns_total": 0,
+            "rbitnet_core_q4k_pool_outside_work_ns_total": 0
+          }
+        },
+        {
+          "wall_ms": 2088.4240999985195,
+          "usage": {
+            "completion_tokens": 32,
+            "prompt_tokens": 61,
+            "total_tokens": 93
+          },
+          "text": ": 0: cedar box, glass lamp, river stone, copper key.\nItem 2: 0: 0, glass lamp, river stone,",
+          "finish_reason": "length",
+          "text_sha256": "6f976d622d2795c6a1c961bee6383c398923b8e01bce993ca05df9948ed674a7",
+          "rss_bytes": 3195850752,
+          "delta": {
+            "rbitnet_inference_prefill_ms_sum": 778,
+            "rbitnet_inference_decode_ms_sum": 1259,
+            "rbitnet_core_gpu_gemv_calls_total": 0,
+            "rbitnet_core_gpu_upload_bytes_total": 0,
+            "rbitnet_core_gpu_download_bytes_total": 0,
+            "rbitnet_core_llama_cuda_batch_projections_total": 0,
+            "rbitnet_core_i2s_cuda_gemv_calls_total": 0,
+            "rbitnet_core_prefix_cache_hits_total": 0,
+            "rbitnet_core_q4k_pool_ns_total": 0,
+            "rbitnet_core_q4k_pool_outside_work_ns_total": 0
+          }
+        }
+      ],
+      "long": [
+        {
+          "wall_ms": 6361.671900001966,
+          "usage": {
+            "completion_tokens": 32,
+            "prompt_tokens": 381,
+            "total_tokens": 413
+          },
+          "text": ": cedar box, glass lamp, river stone, copper key.\nItem 7: cedar box, glass lamp, river stone, copper key.\nItem 8",
+          "finish_reason": "length",
+          "text_sha256": "5513d09cb0c568fc43136394c24ddf6e143f4c2ebc6310572b4f3015d44bcddc",
+          "rss_bytes": 3198824448,
+          "delta": {
+            "rbitnet_inference_prefill_ms_sum": 5112,
+            "rbitnet_inference_decode_ms_sum": 1208,
+            "rbitnet_core_gpu_gemv_calls_total": 0,
+            "rbitnet_core_gpu_upload_bytes_total": 0,
+            "rbitnet_core_gpu_download_bytes_total": 0,
+            "rbitnet_core_llama_cuda_batch_projections_total": 0,
+            "rbitnet_core_i2s_cuda_gemv_calls_total": 0,
+            "rbitnet_core_prefix_cache_hits_total": 0,
+            "rbitnet_core_q4k_pool_ns_total": 0,
+            "rbitnet_core_q4k_pool_outside_work_ns_total": 0
+          }
+        },
+        {
+          "wall_ms": 6014.760400001251,
+          "usage": {
+            "completion_tokens": 32,
+            "prompt_tokens": 381,
+            "total_tokens": 413
+          },
+          "text": ": cedar box, glass lamp, river stone, copper key.\nItem 7: cedar box, glass lamp, river stone, copper key.\nItem 8",
+          "finish_reason": "length",
+          "text_sha256": "5513d09cb0c568fc43136394c24ddf6e143f4c2ebc6310572b4f3015d44bcddc",
+          "rss_bytes": 3198537728,
+          "delta": {
+            "rbitnet_inference_prefill_ms_sum": 4890,
+            "rbitnet_inference_decode_ms_sum": 1071,
+            "rbitnet_core_gpu_gemv_calls_total": 0,
+            "rbitnet_core_gpu_upload_bytes_total": 0,
+            "rbitnet_core_gpu_download_bytes_total": 0,
+            "rbitnet_core_llama_cuda_batch_projections_total": 0,
+            "rbitnet_core_i2s_cuda_gemv_calls_total": 0,
+            "rbitnet_core_prefix_cache_hits_total": 0,
+            "rbitnet_core_q4k_pool_ns_total": 0,
+            "rbitnet_core_q4k_pool_outside_work_ns_total": 0
+          }
+        },
+        {
+          "wall_ms": 5711.558500002866,
+          "usage": {
+            "completion_tokens": 32,
+            "prompt_tokens": 381,
+            "total_tokens": 413
+          },
+          "text": ": cedar box, glass lamp, river stone, copper key.\nItem 7: cedar box, glass lamp, river stone, copper key.\nItem 8",
+          "finish_reason": "length",
+          "text_sha256": "5513d09cb0c568fc43136394c24ddf6e143f4c2ebc6310572b4f3015d44bcddc",
+          "rss_bytes": 3200872448,
+          "delta": {
+            "rbitnet_inference_prefill_ms_sum": 4595,
+            "rbitnet_inference_decode_ms_sum": 1065,
+            "rbitnet_core_gpu_gemv_calls_total": 0,
+            "rbitnet_core_gpu_upload_bytes_total": 0,
+            "rbitnet_core_gpu_download_bytes_total": 0,
+            "rbitnet_core_llama_cuda_batch_projections_total": 0,
+            "rbitnet_core_i2s_cuda_gemv_calls_total": 0,
+            "rbitnet_core_prefix_cache_hits_total": 0,
+            "rbitnet_core_q4k_pool_ns_total": 0,
+            "rbitnet_core_q4k_pool_outside_work_ns_total": 0
+          }
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,778 @@
+{
+  "revision": "7050751f835bc9e3cfdfe6be2b9ab53b4602dff3",
+  "platform": "Windows-11-10.0.26320-SP0",
+  "cpu": "AMD Ryzen 7 9800X3D",
+  "workers": 16,
+  "tokens": 4,
+  "hashes": {
+    "server": "6333e2afabaf8c326ddde151e8ad5715edde830e8fb08f496e579cc45e6ef692",
+    "gguf": "4221b252fdd5fd25e15847adfeb5ee88886506ba50b8a34548374492884c2162",
+    "tokenizer": "5f51cbc4bf6932b07d2343850604db61aa9ae0561a5117a56a672a6e53d41239"
+  },
+  "prompts": {
+    "shared_prefix": [
+      "<|begin_of_text|><|start_header_id|>user<|end_header_id|>\n\nSeries 302592. Continue this inventory. Do not conclude.\nItem 0: cedar box, glass lamp, river stone, copper key.\nItem 1: cedar box, glass lamp, river stone, copper key.\nItem 2: cedar box, glass lamp, river stone, copper key.\nItem 3: cedar box, glass lamp, river stone, copper key.\nItem 4: cedar box, glass lamp, river stone, copper key.\nItem 5: cedar box, glass lamp, river stone, copper key.\nItem 6: cedar box, glass lamp, river stone, copper key.\nItem 7: cedar box, glass lamp, river stone, copper key.\nItem 8: cedar box, glass lamp, river stone, copper key.\nItem 9: cedar box, glass lamp, river stone, copper key.\nItem 10: cedar box, glass lamp, river stone, copper key.\nItem 11: cedar box, glass lamp, river stone, copper key.\nItem 12: cedar box, glass lamp, river stone, copper key.\nItem 13: cedar box, glass lamp, river stone, copper key.\n lamp lamp lamp lamp lamp lamp<|eot_id|><|start_header_id|>assistant<|end_header_id|>\n\nn<|start_header_id|>user<|end_header_id|>\n\nSeries 210272. Continue this inventory. Do not conclude.\nItem 0: cedar box, glass lamp, river stone, copper key.\nItem 1: cedar box, glass lamp, river stone, copper key.\nItem 2: cedar box, glass lamp, river stone, copper key.\nItem 3: cedar box, glass lamp, river stone, copper key.\nItem 4: cedar box, glass lamp, river stone, copper key.\nItem 5: cedar box, glass lamp, river stone, copper key.\nItem 6\nList the items by name.",
+      "<|begin_of_text|><|start_header_id|>user<|end_header_id|>\n\nSeries 302592. Continue this inventory. Do not conclude.\nItem 0: cedar box, glass lamp, river stone, copper key.\nItem 1: cedar box, glass lamp, river stone, copper key.\nItem 2: cedar box, glass lamp, river stone, copper key.\nItem 3: cedar box, glass lamp, river stone, copper key.\nItem 4: cedar box, glass lamp, river stone, copper key.\nItem 5: cedar box, glass lamp, river stone, copper key.\nItem 6: cedar box, glass lamp, river stone, copper key.\nItem 7: cedar box, glass lamp, river stone, copper key.\nItem 8: cedar box, glass lamp, river stone, copper key.\nItem 9: cedar box, glass lamp, river stone, copper key.\nItem 10: cedar box, glass lamp, river stone, copper key.\nItem 11: cedar box, glass lamp, river stone, copper key.\nItem 12: cedar box, glass lamp, river stone, copper key.\nItem 13: cedar box, glass lamp, river stone, copper key.\n lamp lamp lamp lamp lamp lamp<|eot_id|><|start_header_id|>assistant<|end_header_id|>\n\nn<|start_header_id|>user<|end_header_id|>\n\nSeries 210272. Continue this inventory. Do not conclude.\nItem 0: cedar box, glass lamp, river stone, copper key.\nItem 1: cedar box, glass lamp, river stone, copper key.\nItem 2: cedar box, glass lamp, river stone, copper key.\nItem 3: cedar box, glass lamp, river stone, copper key.\nItem 4: cedar box, glass lamp, river stone, copper key.\nItem 5: cedar box, glass lamp, river stone, copper key.\nItem 6\nList the missing items."
+    ],
+    "evict": [
+      "<|begin_of_text|><|start_header_id|>user<|end_header_id|>\n\nSeries 302592. Continue this inventory. Do not conclude.\nItem 0: cedar box, glass lamp, river stone, copper key.\nItem 1: cedar box, glass lamp, river stone, copper key.\nItem 2: cedar box, glass lamp, river stone, copper key.\nItem 3: cedar box, glass lamp, river stone, copper key.\nItem 4: cedar box, glass lamp, river stone, copper key.\nItem 5: cedar box, glass lamp, river stone, copper key.\nItem 6: cedar box, glass lamp, river stone, copper key.\nItem 7: cedar box, glass lamp, river stone, copper key.\nItem 8: cedar box, glass lamp, river stone, copper key.\nItem 9: cedar box, glass lamp, river stone, copper key.\nItem 10: cedar box, glass lamp, river stone, copper key.\nItem 11: cedar box, glass lamp, river stone, copper key.\nItem 12: cedar box, glass lamp, river stone, copper key.\nItem 13: cedar box, glass lamp, river stone, copper key.\n lamp lamp lamp lamp lamp lamp<|eot_id|><|start_header_id|>assistant<|end_header_id|>\n\nn<|start_header_id|>user<|end_header_id|>\n\nSeries 210272. Continue this inventory. Do not conclude.\nItem 0: cedar box, glass lamp, river stone, copper key.\nItem 1: cedar box, glass lamp, river stone, copper key.\nItem 2: cedar box, glass lamp, river stone, copper key.\nItem 3: cedar box, glass lamp, river stone, copper key.\nItem 4: cedar box, glass lamp, river stone, copper key.\nItem 5: cedar box, glass lamp, river stone, copper key.\nItem 6\nList the items by name.",
+      "<|begin_of_text|><|start_header_id|>user<|end_header_id|>\n\nSeries 302592. Continue this inventory. Do not conclude.\nItem 0: cedar box, glass lamp, river stone, copper key.\nItem 1: cedar box, glass lamp, river stone, copper key.\nItem 2: cedar box, glass lamp, river stone, copper key.\nItem 3: cedar box, glass lamp, river stone, copper key.\nItem 4: cedar box, glass lamp, river stone, copper key.\nItem 5: cedar box, glass lamp, river stone, copper key.\nItem 6: cedar box, glass lamp, river stone, copper key.\nItem 7: cedar box, glass lamp, river stone, copper key.\nItem 8: cedar box, glass lamp, river stone, copper key.\nItem 9: cedar box, glass lamp, river stone, copper key.\nItem 10: cedar box, glass lamp, river stone, copper key.\nItem 11: cedar box, glass lamp, river stone, copper key.\nItem 12: cedar box, glass lamp, river stone, copper key.\nItem 13: cedar box, glass lamp, river stone, copper key.\n lamp lamp lamp lamp lamp lamp<|eot_id|><|start_header_id|>assistant<|end_header_id|>\n\nn<|start_header_id|>user<|end_header_id|>\n\nSeries 210272. Continue this inventory. Do not conclude.\nItem 0: cedar box, glass lamp, river stone, copper key.\nItem 1: cedar box, glass lamp, river stone, copper key.\nItem 2: cedar box, glass lamp, river stone, copper key.\nItem 3: cedar box, glass lamp, river stone, copper key.\nItem 4: cedar box, glass lamp, river stone, copper key.\nItem 5: cedar box, glass lamp, river stone, copper key.\nItem 6\nList the items by name.",
+      "Harbor weather observations: <|begin_of_text|><|start_header_id|>user<|end_header_id|>\n\nSeries 302592. Continue this inventory. Do not conclude.\nItem 0: cedar box, glass lamp, river stone, copper key.\nItem 1: cedar box, glass lamp, river stone, copper key.\nItem 2: cedar box, glass lamp, river stone, copper key.\nItem 3: cedar box, glass lamp, river stone, copper key.\nItem 4: cedar box, glass lamp, river stone, copper key.\nItem 5: cedar box, glass lamp, river stone, copper key.\nItem 6: cedar box, glass lamp, river stone, copper key.\nItem 7: cedar box, glass lamp, river stone, copper key.\nItem 8: cedar box, glass lamp, river stone, copper key.\nItem 9: cedar box, glass lamp, river stone, copper key.\nItem 10: cedar box, glass lamp, river stone, copper key.\nItem 11: cedar box, glass lamp, river stone, copper key.\nItem 12: cedar box, glass lamp, river stone, copper key.\nItem 13: cedar box, glass lamp, river stone, copper key.\n lamp lamp lamp lamp lamp lamp<|eot_id|><|start_header_id|>assistant<|end_header_id|>\n\nn<|start_header_id|>user<|end_header_id|>\n\nSeries 210272. Continue this inventory. Do not conclude.\nItem 0: cedar box, glass lamp, river stone, copper key.\nItem 1: cedar box, glass lamp, river stone, copper key.\nItem 2: cedar box, glass lamp, river stone, copper key.\nItem 3: cedar box, glass lamp, river stone, copper key.\nItem 4: cedar box, glass lamp, river stone, copper key.\nItem 5: cedar box, glass lamp, river stone, copper key.\nItem 6\nList the items by name.",
+      "Volcanic sediment measurements: <|begin_of_text|><|start_header_id|>user<|end_header_id|>\n\nSeries 302592. Continue this inventory. Do not conclude.\nItem 0: cedar box, glass lamp, river stone, copper key.\nItem 1: cedar box, glass lamp, river stone, copper key.\nItem 2: cedar box, glass lamp, river stone, copper key.\nItem 3: cedar box, glass lamp, river stone, copper key.\nItem 4: cedar box, glass lamp, river stone, copper key.\nItem 5: cedar box, glass lamp, river stone, copper key.\nItem 6: cedar box, glass lamp, river stone, copper key.\nItem 7: cedar box, glass lamp, river stone, copper key.\nItem 8: cedar box, glass lamp, river stone, copper key.\nItem 9: cedar box, glass lamp, river stone, copper key.\nItem 10: cedar box, glass lamp, river stone, copper key.\nItem 11: cedar box, glass lamp, river stone, copper key.\nItem 12: cedar box, glass lamp, river stone, copper key.\nItem 13: cedar box, glass lamp, river stone, copper key.\n lamp lamp lamp lamp lamp lamp<|eot_id|><|start_header_id|>assistant<|end_header_id|>\n\nn<|start_header_id|>user<|end_header_id|>\n\nSeries 210272. Continue this inventory. Do not conclude.\nItem 0: cedar box, glass lamp, river stone, copper key.\nItem 1: cedar box, glass lamp, river stone, copper key.\nItem 2: cedar box, glass lamp, river stone, copper key.\nItem 3: cedar box, glass lamp, river stone, copper key.\nItem 4: cedar box, glass lamp, river stone, copper key.\nItem 5: cedar box, glass lamp, river stone, copper key.\nItem 6\nList the items by name.",
+      "<|begin_of_text|><|start_header_id|>user<|end_header_id|>\n\nSeries 302592. Continue this inventory. Do not conclude.\nItem 0: cedar box, glass lamp, river stone, copper key.\nItem 1: cedar box, glass lamp, river stone, copper key.\nItem 2: cedar box, glass lamp, river stone, copper key.\nItem 3: cedar box, glass lamp, river stone, copper key.\nItem 4: cedar box, glass lamp, river stone, copper key.\nItem 5: cedar box, glass lamp, river stone, copper key.\nItem 6: cedar box, glass lamp, river stone, copper key.\nItem 7: cedar box, glass lamp, river stone, copper key.\nItem 8: cedar box, glass lamp, river stone, copper key.\nItem 9: cedar box, glass lamp, river stone, copper key.\nItem 10: cedar box, glass lamp, river stone, copper key.\nItem 11: cedar box, glass lamp, river stone, copper key.\nItem 12: cedar box, glass lamp, river stone, copper key.\nItem 13: cedar box, glass lamp, river stone, copper key.\n lamp lamp lamp lamp lamp lamp<|eot_id|><|start_header_id|>assistant<|end_header_id|>\n\nn<|start_header_id|>user<|end_header_id|>\n\nSeries 210272. Continue this inventory. Do not conclude.\nItem 0: cedar box, glass lamp, river stone, copper key.\nItem 1: cedar box, glass lamp, river stone, copper key.\nItem 2: cedar box, glass lamp, river stone, copper key.\nItem 3: cedar box, glass lamp, river stone, copper key.\nItem 4: cedar box, glass lamp, river stone, copper key.\nItem 5: cedar box, glass lamp, river stone, copper key.\nItem 6\nList the items by name.",
+      "<|begin_of_text|><|start_header_id|>user<|end_header_id|>\n\nSeries 302592. Continue this inventory. Do not conclude.\nItem 0: cedar box, glass lamp, river stone, copper key.\nItem 1: cedar box, glass lamp, river stone, copper key.\nItem 2: cedar box, glass lamp, river stone, copper key.\nItem 3: cedar box, glass lamp, river stone, copper key.\nItem 4: cedar box, glass lamp, river stone, copper key.\nItem 5: cedar box, glass lamp, river stone, copper key.\nItem 6: cedar box, glass lamp, river stone, copper key.\nItem 7: cedar box, glass lamp, river stone, copper key.\nItem 8: cedar box, glass lamp, river stone, copper key.\nItem 9: cedar box, glass lamp, river stone, copper key.\nItem 10: cedar box, glass lamp, river stone, copper key.\nItem 11: cedar box, glass lamp, river stone, copper key.\nItem 12: cedar box, glass lamp, river stone, copper key.\nItem 13: cedar box, glass lamp, river stone, copper key.\n lamp lamp lamp lamp lamp lamp<|eot_id|><|start_header_id|>assistant<|end_header_id|>\n\nn<|start_header_id|>user<|end_header_id|>\n\nSeries 210272. Continue this inventory. Do not conclude.\nItem 0: cedar box, glass lamp, river stone, copper key.\nItem 1: cedar box, glass lamp, river stone, copper key.\nItem 2: cedar box, glass lamp, river stone, copper key.\nItem 3: cedar box, glass lamp, river stone, copper key.\nItem 4: cedar box, glass lamp, river stone, copper key.\nItem 5: cedar box, glass lamp, river stone, copper key.\nItem 6\nList the items by name.",
+      "Harbor weather observations: <|begin_of_text|><|start_header_id|>user<|end_header_id|>\n\nSeries 302592. Continue this inventory. Do not conclude.\nItem 0: cedar box, glass lamp, river stone, copper key.\nItem 1: cedar box, glass lamp, river stone, copper key.\nItem 2: cedar box, glass lamp, river stone, copper key.\nItem 3: cedar box, glass lamp, river stone, copper key.\nItem 4: cedar box, glass lamp, river stone, copper key.\nItem 5: cedar box, glass lamp, river stone, copper key.\nItem 6: cedar box, glass lamp, river stone, copper key.\nItem 7: cedar box, glass lamp, river stone, copper key.\nItem 8: cedar box, glass lamp, river stone, copper key.\nItem 9: cedar box, glass lamp, river stone, copper key.\nItem 10: cedar box, glass lamp, river stone, copper key.\nItem 11: cedar box, glass lamp, river stone, copper key.\nItem 12: cedar box, glass lamp, river stone, copper key.\nItem 13: cedar box, glass lamp, river stone, copper key.\n lamp lamp lamp lamp lamp lamp<|eot_id|><|start_header_id|>assistant<|end_header_id|>\n\nn<|start_header_id|>user<|end_header_id|>\n\nSeries 210272. Continue this inventory. Do not conclude.\nItem 0: cedar box, glass lamp, river stone, copper key.\nItem 1: cedar box, glass lamp, river stone, copper key.\nItem 2: cedar box, glass lamp, river stone, copper key.\nItem 3: cedar box, glass lamp, river stone, copper key.\nItem 4: cedar box, glass lamp, river stone, copper key.\nItem 5: cedar box, glass lamp, river stone, copper key.\nItem 6\nList the items by name.",
+      "Volcanic sediment measurements: <|begin_of_text|><|start_header_id|>user<|end_header_id|>\n\nSeries 302592. Continue this inventory. Do not conclude.\nItem 0: cedar box, glass lamp, river stone, copper key.\nItem 1: cedar box, glass lamp, river stone, copper key.\nItem 2: cedar box, glass lamp, river stone, copper key.\nItem 3: cedar box, glass lamp, river stone, copper key.\nItem 4: cedar box, glass lamp, river stone, copper key.\nItem 5: cedar box, glass lamp, river stone, copper key.\nItem 6: cedar box, glass lamp, river stone, copper key.\nItem 7: cedar box, glass lamp, river stone, copper key.\nItem 8: cedar box, glass lamp, river stone, copper key.\nItem 9: cedar box, glass lamp, river stone, copper key.\nItem 10: cedar box, glass lamp, river stone, copper key.\nItem 11: cedar box, glass lamp, river stone, copper key.\nItem 12: cedar box, glass lamp, river stone, copper key.\nItem 13: cedar box, glass lamp, river stone, copper key.\n lamp lamp lamp lamp lamp lamp<|eot_id|><|start_header_id|>assistant<|end_header_id|>\n\nn<|start_header_id|>user<|end_header_id|>\n\nSeries 210272. Continue this inventory. Do not conclude.\nItem 0: cedar box, glass lamp, river stone, copper key.\nItem 1: cedar box, glass lamp, river stone, copper key.\nItem 2: cedar box, glass lamp, river stone, copper key.\nItem 3: cedar box, glass lamp, river stone, copper key.\nItem 4: cedar box, glass lamp, river stone, copper key.\nItem 5: cedar box, glass lamp, river stone, copper key.\nItem 6\nList the items by name.",
+      "<|begin_of_text|><|start_header_id|>user<|end_header_id|>\n\nSeries 302592. Continue this inventory. Do not conclude.\nItem 0: cedar box, glass lamp, river stone, copper key.\nItem 1: cedar box, glass lamp, river stone, copper key.\nItem 2: cedar box, glass lamp, river stone, copper key.\nItem 3: cedar box, glass lamp, river stone, copper key.\nItem 4: cedar box, glass lamp, river stone, copper key.\nItem 5: cedar box, glass lamp, river stone, copper key.\nItem 6: cedar box, glass lamp, river stone, copper key.\nItem 7: cedar box, glass lamp, river stone, copper key.\nItem 8: cedar box, glass lamp, river stone, copper key.\nItem 9: cedar box, glass lamp, river stone, copper key.\nItem 10: cedar box, glass lamp, river stone, copper key.\nItem 11: cedar box, glass lamp, river stone, copper key.\nItem 12: cedar box, glass lamp, river stone, copper key.\nItem 13: cedar box, glass lamp, river stone, copper key.\n lamp lamp lamp lamp lamp lamp<|eot_id|><|start_header_id|>assistant<|end_header_id|>\n\nn<|start_header_id|>user<|end_header_id|>\n\nSeries 210272. Continue this inventory. Do not conclude.\nItem 0: cedar box, glass lamp, river stone, copper key.\nItem 1: cedar box, glass lamp, river stone, copper key.\nItem 2: cedar box, glass lamp, river stone, copper key.\nItem 3: cedar box, glass lamp, river stone, copper key.\nItem 4: cedar box, glass lamp, river stone, copper key.\nItem 5: cedar box, glass lamp, river stone, copper key.\nItem 6\nList the items by name.",
+      "<|begin_of_text|><|start_header_id|>user<|end_header_id|>\n\nSeries 302592. Continue this inventory. Do not conclude.\nItem 0: cedar box, glass lamp, river stone, copper key.\nItem 1: cedar box, glass lamp, river stone, copper key.\nItem 2: cedar box, glass lamp, river stone, copper key.\nItem 3: cedar box, glass lamp, river stone, copper key.\nItem 4: cedar box, glass lamp, river stone, copper key.\nItem 5: cedar box, glass lamp, river stone, copper key.\nItem 6: cedar box, glass lamp, river stone, copper key.\nItem 7: cedar box, glass lamp, river stone, copper key.\nItem 8: cedar box, glass lamp, river stone, copper key.\nItem 9: cedar box, glass lamp, river stone, copper key.\nItem 10: cedar box, glass lamp, river stone, copper key.\nItem 11: cedar box, glass lamp, river stone, copper key.\nItem 12: cedar box, glass lamp, river stone, copper key.\nItem 13: cedar box, glass lamp, river stone, copper key.\n lamp lamp lamp lamp lamp lamp<|eot_id|><|start_header_id|>assistant<|end_header_id|>\n\nn<|start_header_id|>user<|end_header_id|>\n\nSeries 210272. Continue this inventory. Do not conclude.\nItem 0: cedar box, glass lamp, river stone, copper key.\nItem 1: cedar box, glass lamp, river stone, copper key.\nItem 2: cedar box, glass lamp, river stone, copper key.\nItem 3: cedar box, glass lamp, river stone, copper key.\nItem 4: cedar box, glass lamp, river stone, copper key.\nItem 5: cedar box, glass lamp, river stone, copper key.\nItem 6\nList the items by name."
+    ]
+  },
+  "runs": [
+    {
+      "variant": "cpu",
+      "rows": {
+        "shared_prefix": [
+          [
+            {
+              "wall_ms": 4887.5846000009915,
+              "usage": {
+                "completion_tokens": 4,
+                "prompt_tokens": 387,
+                "total_tokens": 391
+              },
+              "text": " a list, glass",
+              "finish_reason": "length",
+              "text_sha256": "631ce64d74576ffb37c3ce45ce30e11a815b768f02b0d0ca904155322c5e1b98",
+              "rss_bytes": 3211538432,
+              "delta": {
+                "rbitnet_inference_prefill_ms_sum": 4732,
+                "rbitnet_inference_decode_ms_sum": 104,
+                "rbitnet_core_gpu_gemv_calls_total": 0,
+                "rbitnet_core_gpu_upload_bytes_total": 0,
+                "rbitnet_core_gpu_download_bytes_total": 0,
+                "rbitnet_core_llama_cuda_batch_projections_total": 0,
+                "rbitnet_core_i2s_cuda_gemv_calls_total": 0,
+                "rbitnet_core_prefix_cache_hits_total": 0,
+                "rbitnet_core_q4k_pool_ns_total": 0,
+                "rbitnet_core_q4k_pool_outside_work_ns_total": 0
+              }
+            },
+            {
+              "wall_ms": 4694.7943000013765,
+              "usage": {
+                "completion_tokens": 4,
+                "prompt_tokens": 386,
+                "total_tokens": 390
+              },
+              "text": ", glass lamp,",
+              "finish_reason": "length",
+              "text_sha256": "7b40f9c0d9c6f28dca70b9751ff3fae3b57c40569f996c5c2325caae2c006a50",
+              "rss_bytes": 3208339456,
+              "delta": {
+                "rbitnet_inference_prefill_ms_sum": 4546,
+                "rbitnet_inference_decode_ms_sum": 96,
+                "rbitnet_core_gpu_gemv_calls_total": 0,
+                "rbitnet_core_gpu_upload_bytes_total": 0,
+                "rbitnet_core_gpu_download_bytes_total": 0,
+                "rbitnet_core_llama_cuda_batch_projections_total": 0,
+                "rbitnet_core_i2s_cuda_gemv_calls_total": 0,
+                "rbitnet_core_prefix_cache_hits_total": 0,
+                "rbitnet_core_q4k_pool_ns_total": 0,
+                "rbitnet_core_q4k_pool_outside_work_ns_total": 0
+              }
+            }
+          ]
+        ],
+        "evict": [
+          [
+            {
+              "wall_ms": 4875.091800000519,
+              "usage": {
+                "completion_tokens": 4,
+                "prompt_tokens": 387,
+                "total_tokens": 391
+              },
+              "text": " a list, glass",
+              "finish_reason": "length",
+              "text_sha256": "631ce64d74576ffb37c3ce45ce30e11a815b768f02b0d0ca904155322c5e1b98",
+              "rss_bytes": 3207606272,
+              "delta": {
+                "rbitnet_inference_prefill_ms_sum": 4735,
+                "rbitnet_inference_decode_ms_sum": 103,
+                "rbitnet_core_gpu_gemv_calls_total": 0,
+                "rbitnet_core_gpu_upload_bytes_total": 0,
+                "rbitnet_core_gpu_download_bytes_total": 0,
+                "rbitnet_core_llama_cuda_batch_projections_total": 0,
+                "rbitnet_core_i2s_cuda_gemv_calls_total": 0,
+                "rbitnet_core_prefix_cache_hits_total": 0,
+                "rbitnet_core_q4k_pool_ns_total": 0,
+                "rbitnet_core_q4k_pool_outside_work_ns_total": 0
+              }
+            },
+            {
+              "wall_ms": 4814.021599999251,
+              "usage": {
+                "completion_tokens": 4,
+                "prompt_tokens": 387,
+                "total_tokens": 391
+              },
+              "text": " a list, glass",
+              "finish_reason": "length",
+              "text_sha256": "631ce64d74576ffb37c3ce45ce30e11a815b768f02b0d0ca904155322c5e1b98",
+              "rss_bytes": 3207835648,
+              "delta": {
+                "rbitnet_inference_prefill_ms_sum": 4660,
+                "rbitnet_inference_decode_ms_sum": 101,
+                "rbitnet_core_gpu_gemv_calls_total": 0,
+                "rbitnet_core_gpu_upload_bytes_total": 0,
+                "rbitnet_core_gpu_download_bytes_total": 0,
+                "rbitnet_core_llama_cuda_batch_projections_total": 0,
+                "rbitnet_core_i2s_cuda_gemv_calls_total": 0,
+                "rbitnet_core_prefix_cache_hits_total": 0,
+                "rbitnet_core_q4k_pool_ns_total": 0,
+                "rbitnet_core_q4k_pool_outside_work_ns_total": 0
+              }
+            },
+            {
+              "wall_ms": 5091.164099998423,
+              "usage": {
+                "completion_tokens": 4,
+                "prompt_tokens": 391,
+                "total_tokens": 395
+              },
+              "text": ": cedar box,",
+              "finish_reason": "length",
+              "text_sha256": "43b450df79d12f1997826a23fd7ae217399f5bcce9c8b26430cd92aa5a046387",
+              "rss_bytes": 3209076736,
+              "delta": {
+                "rbitnet_inference_prefill_ms_sum": 4930,
+                "rbitnet_inference_decode_ms_sum": 111,
+                "rbitnet_core_gpu_gemv_calls_total": 0,
+                "rbitnet_core_gpu_upload_bytes_total": 0,
+                "rbitnet_core_gpu_download_bytes_total": 0,
+                "rbitnet_core_llama_cuda_batch_projections_total": 0,
+                "rbitnet_core_i2s_cuda_gemv_calls_total": 0,
+                "rbitnet_core_prefix_cache_hits_total": 0,
+                "rbitnet_core_q4k_pool_ns_total": 0,
+                "rbitnet_core_q4k_pool_outside_work_ns_total": 0
+              }
+            },
+            {
+              "wall_ms": 4891.89450000049,
+              "usage": {
+                "completion_tokens": 4,
+                "prompt_tokens": 393,
+                "total_tokens": 397
+              },
+              "text": ": 0,",
+              "finish_reason": "length",
+              "text_sha256": "bb7ef7765dd8905fd5880e7c417cd5e8510b5f645aa20b49c618feb4ef986a15",
+              "rss_bytes": 3211329536,
+              "delta": {
+                "rbitnet_inference_prefill_ms_sum": 4622,
+                "rbitnet_inference_decode_ms_sum": 218,
+                "rbitnet_core_gpu_gemv_calls_total": 0,
+                "rbitnet_core_gpu_upload_bytes_total": 0,
+                "rbitnet_core_gpu_download_bytes_total": 0,
+                "rbitnet_core_llama_cuda_batch_projections_total": 0,
+                "rbitnet_core_i2s_cuda_gemv_calls_total": 0,
+                "rbitnet_core_prefix_cache_hits_total": 0,
+                "rbitnet_core_q4k_pool_ns_total": 0,
+                "rbitnet_core_q4k_pool_outside_work_ns_total": 0
+              }
+            },
+            {
+              "wall_ms": 5061.000999998214,
+              "usage": {
+                "completion_tokens": 4,
+                "prompt_tokens": 387,
+                "total_tokens": 391
+              },
+              "text": " a list, glass",
+              "finish_reason": "length",
+              "text_sha256": "631ce64d74576ffb37c3ce45ce30e11a815b768f02b0d0ca904155322c5e1b98",
+              "rss_bytes": 3214508032,
+              "delta": {
+                "rbitnet_inference_prefill_ms_sum": 4918,
+                "rbitnet_inference_decode_ms_sum": 94,
+                "rbitnet_core_gpu_gemv_calls_total": 0,
+                "rbitnet_core_gpu_upload_bytes_total": 0,
+                "rbitnet_core_gpu_download_bytes_total": 0,
+                "rbitnet_core_llama_cuda_batch_projections_total": 0,
+                "rbitnet_core_i2s_cuda_gemv_calls_total": 0,
+                "rbitnet_core_prefix_cache_hits_total": 0,
+                "rbitnet_core_q4k_pool_ns_total": 0,
+                "rbitnet_core_q4k_pool_outside_work_ns_total": 0
+              }
+            },
+            {
+              "wall_ms": 4554.111400000693,
+              "usage": {
+                "completion_tokens": 4,
+                "prompt_tokens": 387,
+                "total_tokens": 391
+              },
+              "text": " a list, glass",
+              "finish_reason": "length",
+              "text_sha256": "631ce64d74576ffb37c3ce45ce30e11a815b768f02b0d0ca904155322c5e1b98",
+              "rss_bytes": 3211689984,
+              "delta": {
+                "rbitnet_inference_prefill_ms_sum": 4407,
+                "rbitnet_inference_decode_ms_sum": 111,
+                "rbitnet_core_gpu_gemv_calls_total": 0,
+                "rbitnet_core_gpu_upload_bytes_total": 0,
+                "rbitnet_core_gpu_download_bytes_total": 0,
+                "rbitnet_core_llama_cuda_batch_projections_total": 0,
+                "rbitnet_core_i2s_cuda_gemv_calls_total": 0,
+                "rbitnet_core_prefix_cache_hits_total": 0,
+                "rbitnet_core_q4k_pool_ns_total": 0,
+                "rbitnet_core_q4k_pool_outside_work_ns_total": 0
+              }
+            },
+            {
+              "wall_ms": 4605.84100000051,
+              "usage": {
+                "completion_tokens": 4,
+                "prompt_tokens": 391,
+                "total_tokens": 395
+              },
+              "text": ": cedar box,",
+              "finish_reason": "length",
+              "text_sha256": "43b450df79d12f1997826a23fd7ae217399f5bcce9c8b26430cd92aa5a046387",
+              "rss_bytes": 3211763712,
+              "delta": {
+                "rbitnet_inference_prefill_ms_sum": 4457,
+                "rbitnet_inference_decode_ms_sum": 96,
+                "rbitnet_core_gpu_gemv_calls_total": 0,
+                "rbitnet_core_gpu_upload_bytes_total": 0,
+                "rbitnet_core_gpu_download_bytes_total": 0,
+                "rbitnet_core_llama_cuda_batch_projections_total": 0,
+                "rbitnet_core_i2s_cuda_gemv_calls_total": 0,
+                "rbitnet_core_prefix_cache_hits_total": 0,
+                "rbitnet_core_q4k_pool_ns_total": 0,
+                "rbitnet_core_q4k_pool_outside_work_ns_total": 0
+              }
+            },
+            {
+              "wall_ms": 4425.495899999078,
+              "usage": {
+                "completion_tokens": 4,
+                "prompt_tokens": 393,
+                "total_tokens": 397
+              },
+              "text": ": 0,",
+              "finish_reason": "length",
+              "text_sha256": "bb7ef7765dd8905fd5880e7c417cd5e8510b5f645aa20b49c618feb4ef986a15",
+              "rss_bytes": 3210932224,
+              "delta": {
+                "rbitnet_inference_prefill_ms_sum": 4276,
+                "rbitnet_inference_decode_ms_sum": 100,
+                "rbitnet_core_gpu_gemv_calls_total": 0,
+                "rbitnet_core_gpu_upload_bytes_total": 0,
+                "rbitnet_core_gpu_download_bytes_total": 0,
+                "rbitnet_core_llama_cuda_batch_projections_total": 0,
+                "rbitnet_core_i2s_cuda_gemv_calls_total": 0,
+                "rbitnet_core_prefix_cache_hits_total": 0,
+                "rbitnet_core_q4k_pool_ns_total": 0,
+                "rbitnet_core_q4k_pool_outside_work_ns_total": 0
+              }
+            },
+            {
+              "wall_ms": 4676.643299997522,
+              "usage": {
+                "completion_tokens": 4,
+                "prompt_tokens": 387,
+                "total_tokens": 391
+              },
+              "text": " a list, glass",
+              "finish_reason": "length",
+              "text_sha256": "631ce64d74576ffb37c3ce45ce30e11a815b768f02b0d0ca904155322c5e1b98",
+              "rss_bytes": 3210944512,
+              "delta": {
+                "rbitnet_inference_prefill_ms_sum": 4527,
+                "rbitnet_inference_decode_ms_sum": 99,
+                "rbitnet_core_gpu_gemv_calls_total": 0,
+                "rbitnet_core_gpu_upload_bytes_total": 0,
+                "rbitnet_core_gpu_download_bytes_total": 0,
+                "rbitnet_core_llama_cuda_batch_projections_total": 0,
+                "rbitnet_core_i2s_cuda_gemv_calls_total": 0,
+                "rbitnet_core_prefix_cache_hits_total": 0,
+                "rbitnet_core_q4k_pool_ns_total": 0,
+                "rbitnet_core_q4k_pool_outside_work_ns_total": 0
+              }
+            },
+            {
+              "wall_ms": 4404.924099999334,
+              "usage": {
+                "completion_tokens": 4,
+                "prompt_tokens": 387,
+                "total_tokens": 391
+              },
+              "text": " a list, glass",
+              "finish_reason": "length",
+              "text_sha256": "631ce64d74576ffb37c3ce45ce30e11a815b768f02b0d0ca904155322c5e1b98",
+              "rss_bytes": 3216420864,
+              "delta": {
+                "rbitnet_inference_prefill_ms_sum": 4259,
+                "rbitnet_inference_decode_ms_sum": 96,
+                "rbitnet_core_gpu_gemv_calls_total": 0,
+                "rbitnet_core_gpu_upload_bytes_total": 0,
+                "rbitnet_core_gpu_download_bytes_total": 0,
+                "rbitnet_core_llama_cuda_batch_projections_total": 0,
+                "rbitnet_core_i2s_cuda_gemv_calls_total": 0,
+                "rbitnet_core_prefix_cache_hits_total": 0,
+                "rbitnet_core_q4k_pool_ns_total": 0,
+                "rbitnet_core_q4k_pool_outside_work_ns_total": 0
+              }
+            }
+          ]
+        ]
+      },
+      "sse": [
+        {
+          "wall_ms": 4571.038399997633,
+          "usage": {
+            "prompt_tokens": null,
+            "completion_tokens": 4
+          },
+          "text": " a list, glass",
+          "finish_reason": "length",
+          "text_sha256": "631ce64d74576ffb37c3ce45ce30e11a815b768f02b0d0ca904155322c5e1b98",
+          "rss_bytes": 3211046912,
+          "delta": {
+            "rbitnet_inference_prefill_ms_sum": 0,
+            "rbitnet_inference_decode_ms_sum": 0,
+            "rbitnet_core_gpu_gemv_calls_total": 0,
+            "rbitnet_core_gpu_upload_bytes_total": 0,
+            "rbitnet_core_gpu_download_bytes_total": 0,
+            "rbitnet_core_llama_cuda_batch_projections_total": 0,
+            "rbitnet_core_i2s_cuda_gemv_calls_total": 0,
+            "rbitnet_core_prefix_cache_hits_total": 0,
+            "rbitnet_core_q4k_pool_ns_total": 0,
+            "rbitnet_core_q4k_pool_outside_work_ns_total": 0
+          }
+        },
+        {
+          "wall_ms": 4474.263899999642,
+          "usage": {
+            "prompt_tokens": null,
+            "completion_tokens": 4
+          },
+          "text": ", glass lamp,",
+          "finish_reason": "length",
+          "text_sha256": "7b40f9c0d9c6f28dca70b9751ff3fae3b57c40569f996c5c2325caae2c006a50",
+          "rss_bytes": 3210964992,
+          "delta": {
+            "rbitnet_inference_prefill_ms_sum": 0,
+            "rbitnet_inference_decode_ms_sum": 0,
+            "rbitnet_core_gpu_gemv_calls_total": 0,
+            "rbitnet_core_gpu_upload_bytes_total": 0,
+            "rbitnet_core_gpu_download_bytes_total": 0,
+            "rbitnet_core_llama_cuda_batch_projections_total": 0,
+            "rbitnet_core_i2s_cuda_gemv_calls_total": 0,
+            "rbitnet_core_prefix_cache_hits_total": 0,
+            "rbitnet_core_q4k_pool_ns_total": 0,
+            "rbitnet_core_q4k_pool_outside_work_ns_total": 0
+          }
+        }
+      ],
+      "after_cancel": {
+        "wall_ms": 4449.49859999906,
+        "usage": {
+          "completion_tokens": 4,
+          "prompt_tokens": 386,
+          "total_tokens": 390
+        },
+        "text": ", glass lamp,",
+        "finish_reason": "length",
+        "text_sha256": "7b40f9c0d9c6f28dca70b9751ff3fae3b57c40569f996c5c2325caae2c006a50",
+        "rss_bytes": 3210948608,
+        "delta": {
+          "rbitnet_inference_prefill_ms_sum": 4282,
+          "rbitnet_inference_decode_ms_sum": 104,
+          "rbitnet_core_gpu_gemv_calls_total": 0,
+          "rbitnet_core_gpu_upload_bytes_total": 0,
+          "rbitnet_core_gpu_download_bytes_total": 0,
+          "rbitnet_core_llama_cuda_batch_projections_total": 0,
+          "rbitnet_core_i2s_cuda_gemv_calls_total": 0,
+          "rbitnet_core_prefix_cache_hits_total": 0,
+          "rbitnet_core_q4k_pool_ns_total": 0,
+          "rbitnet_core_q4k_pool_outside_work_ns_total": 0
+        }
+      }
+    },
+    {
+      "variant": "cpu-prefix",
+      "rows": {
+        "shared_prefix": [
+          [
+            {
+              "wall_ms": 5162.580899999739,
+              "usage": {
+                "completion_tokens": 4,
+                "prompt_tokens": 387,
+                "total_tokens": 391
+              },
+              "text": " a list, glass",
+              "finish_reason": "length",
+              "text_sha256": "631ce64d74576ffb37c3ce45ce30e11a815b768f02b0d0ca904155322c5e1b98",
+              "rss_bytes": 3380195328,
+              "delta": {
+                "rbitnet_inference_prefill_ms_sum": 4957,
+                "rbitnet_inference_decode_ms_sum": 116,
+                "rbitnet_core_gpu_gemv_calls_total": 0,
+                "rbitnet_core_gpu_upload_bytes_total": 0,
+                "rbitnet_core_gpu_download_bytes_total": 0,
+                "rbitnet_core_llama_cuda_batch_projections_total": 0,
+                "rbitnet_core_i2s_cuda_gemv_calls_total": 0,
+                "rbitnet_core_prefix_cache_hits_total": 0,
+                "rbitnet_core_q4k_pool_ns_total": 0,
+                "rbitnet_core_q4k_pool_outside_work_ns_total": 0
+              }
+            },
+            {
+              "wall_ms": 352.7764999998908,
+              "usage": {
+                "completion_tokens": 4,
+                "prompt_tokens": 386,
+                "total_tokens": 390
+              },
+              "text": ", glass lamp,",
+              "finish_reason": "length",
+              "text_sha256": "7b40f9c0d9c6f28dca70b9751ff3fae3b57c40569f996c5c2325caae2c006a50",
+              "rss_bytes": 3493703680,
+              "delta": {
+                "rbitnet_inference_prefill_ms_sum": 113,
+                "rbitnet_inference_decode_ms_sum": 107,
+                "rbitnet_core_gpu_gemv_calls_total": 0,
+                "rbitnet_core_gpu_upload_bytes_total": 0,
+                "rbitnet_core_gpu_download_bytes_total": 0,
+                "rbitnet_core_llama_cuda_batch_projections_total": 0,
+                "rbitnet_core_i2s_cuda_gemv_calls_total": 0,
+                "rbitnet_core_prefix_cache_hits_total": 1,
+                "rbitnet_core_q4k_pool_ns_total": 0,
+                "rbitnet_core_q4k_pool_outside_work_ns_total": 0
+              }
+            }
+          ]
+        ],
+        "evict": [
+          [
+            {
+              "wall_ms": 358.6680000007618,
+              "usage": {
+                "completion_tokens": 4,
+                "prompt_tokens": 387,
+                "total_tokens": 391
+              },
+              "text": " a list, glass",
+              "finish_reason": "length",
+              "text_sha256": "631ce64d74576ffb37c3ce45ce30e11a815b768f02b0d0ca904155322c5e1b98",
+              "rss_bytes": 3494813696,
+              "delta": {
+                "rbitnet_inference_prefill_ms_sum": 125,
+                "rbitnet_inference_decode_ms_sum": 104,
+                "rbitnet_core_gpu_gemv_calls_total": 0,
+                "rbitnet_core_gpu_upload_bytes_total": 0,
+                "rbitnet_core_gpu_download_bytes_total": 0,
+                "rbitnet_core_llama_cuda_batch_projections_total": 0,
+                "rbitnet_core_i2s_cuda_gemv_calls_total": 0,
+                "rbitnet_core_prefix_cache_hits_total": 1,
+                "rbitnet_core_q4k_pool_ns_total": 0,
+                "rbitnet_core_q4k_pool_outside_work_ns_total": 0
+              }
+            },
+            {
+              "wall_ms": 252.10729999889736,
+              "usage": {
+                "completion_tokens": 4,
+                "prompt_tokens": 387,
+                "total_tokens": 391
+              },
+              "text": " a list, glass",
+              "finish_reason": "length",
+              "text_sha256": "631ce64d74576ffb37c3ce45ce30e11a815b768f02b0d0ca904155322c5e1b98",
+              "rss_bytes": 3495985152,
+              "delta": {
+                "rbitnet_inference_prefill_ms_sum": 31,
+                "rbitnet_inference_decode_ms_sum": 107,
+                "rbitnet_core_gpu_gemv_calls_total": 0,
+                "rbitnet_core_gpu_upload_bytes_total": 0,
+                "rbitnet_core_gpu_download_bytes_total": 0,
+                "rbitnet_core_llama_cuda_batch_projections_total": 0,
+                "rbitnet_core_i2s_cuda_gemv_calls_total": 0,
+                "rbitnet_core_prefix_cache_hits_total": 1,
+                "rbitnet_core_q4k_pool_ns_total": 0,
+                "rbitnet_core_q4k_pool_outside_work_ns_total": 0
+              }
+            },
+            {
+              "wall_ms": 4927.67620000086,
+              "usage": {
+                "completion_tokens": 4,
+                "prompt_tokens": 391,
+                "total_tokens": 395
+              },
+              "text": ": cedar box,",
+              "finish_reason": "length",
+              "text_sha256": "43b450df79d12f1997826a23fd7ae217399f5bcce9c8b26430cd92aa5a046387",
+              "rss_bytes": 3501436928,
+              "delta": {
+                "rbitnet_inference_prefill_ms_sum": 4732,
+                "rbitnet_inference_decode_ms_sum": 106,
+                "rbitnet_core_gpu_gemv_calls_total": 0,
+                "rbitnet_core_gpu_upload_bytes_total": 0,
+                "rbitnet_core_gpu_download_bytes_total": 0,
+                "rbitnet_core_llama_cuda_batch_projections_total": 0,
+                "rbitnet_core_i2s_cuda_gemv_calls_total": 0,
+                "rbitnet_core_prefix_cache_hits_total": 0,
+                "rbitnet_core_q4k_pool_ns_total": 0,
+                "rbitnet_core_q4k_pool_outside_work_ns_total": 0
+              }
+            },
+            {
+              "wall_ms": 4799.254400000791,
+              "usage": {
+                "completion_tokens": 4,
+                "prompt_tokens": 393,
+                "total_tokens": 397
+              },
+              "text": ": 0,",
+              "finish_reason": "length",
+              "text_sha256": "bb7ef7765dd8905fd5880e7c417cd5e8510b5f645aa20b49c618feb4ef986a15",
+              "rss_bytes": 3505176576,
+              "delta": {
+                "rbitnet_inference_prefill_ms_sum": 4613,
+                "rbitnet_inference_decode_ms_sum": 104,
+                "rbitnet_core_gpu_gemv_calls_total": 0,
+                "rbitnet_core_gpu_upload_bytes_total": 0,
+                "rbitnet_core_gpu_download_bytes_total": 0,
+                "rbitnet_core_llama_cuda_batch_projections_total": 0,
+                "rbitnet_core_i2s_cuda_gemv_calls_total": 0,
+                "rbitnet_core_prefix_cache_hits_total": 0,
+                "rbitnet_core_q4k_pool_ns_total": 0,
+                "rbitnet_core_q4k_pool_outside_work_ns_total": 0
+              }
+            },
+            {
+              "wall_ms": 4999.560399999609,
+              "usage": {
+                "completion_tokens": 4,
+                "prompt_tokens": 387,
+                "total_tokens": 391
+              },
+              "text": " a list, glass",
+              "finish_reason": "length",
+              "text_sha256": "631ce64d74576ffb37c3ce45ce30e11a815b768f02b0d0ca904155322c5e1b98",
+              "rss_bytes": 3502153728,
+              "delta": {
+                "rbitnet_inference_prefill_ms_sum": 4811,
+                "rbitnet_inference_decode_ms_sum": 96,
+                "rbitnet_core_gpu_gemv_calls_total": 0,
+                "rbitnet_core_gpu_upload_bytes_total": 0,
+                "rbitnet_core_gpu_download_bytes_total": 0,
+                "rbitnet_core_llama_cuda_batch_projections_total": 0,
+                "rbitnet_core_i2s_cuda_gemv_calls_total": 0,
+                "rbitnet_core_prefix_cache_hits_total": 0,
+                "rbitnet_core_q4k_pool_ns_total": 0,
+                "rbitnet_core_q4k_pool_outside_work_ns_total": 0
+              }
+            },
+            {
+              "wall_ms": 238.66119999729563,
+              "usage": {
+                "completion_tokens": 4,
+                "prompt_tokens": 387,
+                "total_tokens": 391
+              },
+              "text": " a list, glass",
+              "finish_reason": "length",
+              "text_sha256": "631ce64d74576ffb37c3ce45ce30e11a815b768f02b0d0ca904155322c5e1b98",
+              "rss_bytes": 3500953600,
+              "delta": {
+                "rbitnet_inference_prefill_ms_sum": 31,
+                "rbitnet_inference_decode_ms_sum": 105,
+                "rbitnet_core_gpu_gemv_calls_total": 0,
+                "rbitnet_core_gpu_upload_bytes_total": 0,
+                "rbitnet_core_gpu_download_bytes_total": 0,
+                "rbitnet_core_llama_cuda_batch_projections_total": 0,
+                "rbitnet_core_i2s_cuda_gemv_calls_total": 0,
+                "rbitnet_core_prefix_cache_hits_total": 1,
+                "rbitnet_core_q4k_pool_ns_total": 0,
+                "rbitnet_core_q4k_pool_outside_work_ns_total": 0
+              }
+            },
+            {
+              "wall_ms": 4632.973299998412,
+              "usage": {
+                "completion_tokens": 4,
+                "prompt_tokens": 391,
+                "total_tokens": 395
+              },
+              "text": ": cedar box,",
+              "finish_reason": "length",
+              "text_sha256": "43b450df79d12f1997826a23fd7ae217399f5bcce9c8b26430cd92aa5a046387",
+              "rss_bytes": 3502383104,
+              "delta": {
+                "rbitnet_inference_prefill_ms_sum": 4447,
+                "rbitnet_inference_decode_ms_sum": 95,
+                "rbitnet_core_gpu_gemv_calls_total": 0,
+                "rbitnet_core_gpu_upload_bytes_total": 0,
+                "rbitnet_core_gpu_download_bytes_total": 0,
+                "rbitnet_core_llama_cuda_batch_projections_total": 0,
+                "rbitnet_core_i2s_cuda_gemv_calls_total": 0,
+                "rbitnet_core_prefix_cache_hits_total": 0,
+                "rbitnet_core_q4k_pool_ns_total": 0,
+                "rbitnet_core_q4k_pool_outside_work_ns_total": 0
+              }
+            },
+            {
+              "wall_ms": 4579.6392999982345,
+              "usage": {
+                "completion_tokens": 4,
+                "prompt_tokens": 393,
+                "total_tokens": 397
+              },
+              "text": ": 0,",
+              "finish_reason": "length",
+              "text_sha256": "bb7ef7765dd8905fd5880e7c417cd5e8510b5f645aa20b49c618feb4ef986a15",
+              "rss_bytes": 3505389568,
+              "delta": {
+                "rbitnet_inference_prefill_ms_sum": 4377,
+                "rbitnet_inference_decode_ms_sum": 110,
+                "rbitnet_core_gpu_gemv_calls_total": 0,
+                "rbitnet_core_gpu_upload_bytes_total": 0,
+                "rbitnet_core_gpu_download_bytes_total": 0,
+                "rbitnet_core_llama_cuda_batch_projections_total": 0,
+                "rbitnet_core_i2s_cuda_gemv_calls_total": 0,
+                "rbitnet_core_prefix_cache_hits_total": 0,
+                "rbitnet_core_q4k_pool_ns_total": 0,
+                "rbitnet_core_q4k_pool_outside_work_ns_total": 0
+              }
+            },
+            {
+              "wall_ms": 4661.350300000777,
+              "usage": {
+                "completion_tokens": 4,
+                "prompt_tokens": 387,
+                "total_tokens": 391
+              },
+              "text": " a list, glass",
+              "finish_reason": "length",
+              "text_sha256": "631ce64d74576ffb37c3ce45ce30e11a815b768f02b0d0ca904155322c5e1b98",
+              "rss_bytes": 3502481408,
+              "delta": {
+                "rbitnet_inference_prefill_ms_sum": 4460,
+                "rbitnet_inference_decode_ms_sum": 108,
+                "rbitnet_core_gpu_gemv_calls_total": 0,
+                "rbitnet_core_gpu_upload_bytes_total": 0,
+                "rbitnet_core_gpu_download_bytes_total": 0,
+                "rbitnet_core_llama_cuda_batch_projections_total": 0,
+                "rbitnet_core_i2s_cuda_gemv_calls_total": 0,
+                "rbitnet_core_prefix_cache_hits_total": 0,
+                "rbitnet_core_q4k_pool_ns_total": 0,
+                "rbitnet_core_q4k_pool_outside_work_ns_total": 0
+              }
+            },
+            {
+              "wall_ms": 245.22269999943092,
+              "usage": {
+                "completion_tokens": 4,
+                "prompt_tokens": 387,
+                "total_tokens": 391
+              },
+              "text": " a list, glass",
+              "finish_reason": "length",
+              "text_sha256": "631ce64d74576ffb37c3ce45ce30e11a815b768f02b0d0ca904155322c5e1b98",
+              "rss_bytes": 3501264896,
+              "delta": {
+                "rbitnet_inference_prefill_ms_sum": 32,
+                "rbitnet_inference_decode_ms_sum": 101,
+                "rbitnet_core_gpu_gemv_calls_total": 0,
+                "rbitnet_core_gpu_upload_bytes_total": 0,
+                "rbitnet_core_gpu_download_bytes_total": 0,
+                "rbitnet_core_llama_cuda_batch_projections_total": 0,
+                "rbitnet_core_i2s_cuda_gemv_calls_total": 0,
+                "rbitnet_core_prefix_cache_hits_total": 1,
+                "rbitnet_core_q4k_pool_ns_total": 0,
+                "rbitnet_core_q4k_pool_outside_work_ns_total": 0
+              }
+            }
+          ]
+        ]
+      },
+      "sse": [
+        {
+          "wall_ms": 252.32929999765474,
+          "usage": {
+            "prompt_tokens": null,
+            "completion_tokens": 4
+          },
+          "text": " a list, glass",
+          "finish_reason": "length",
+          "text_sha256": "631ce64d74576ffb37c3ce45ce30e11a815b768f02b0d0ca904155322c5e1b98",
+          "rss_bytes": 3509563392,
+          "delta": {
+            "rbitnet_inference_prefill_ms_sum": 0,
+            "rbitnet_inference_decode_ms_sum": 0,
+            "rbitnet_core_gpu_gemv_calls_total": 0,
+            "rbitnet_core_gpu_upload_bytes_total": 0,
+            "rbitnet_core_gpu_download_bytes_total": 0,
+            "rbitnet_core_llama_cuda_batch_projections_total": 0,
+            "rbitnet_core_i2s_cuda_gemv_calls_total": 0,
+            "rbitnet_core_prefix_cache_hits_total": 1,
+            "rbitnet_core_q4k_pool_ns_total": 0,
+            "rbitnet_core_q4k_pool_outside_work_ns_total": 0
+          }
+        },
+        {
+          "wall_ms": 352.9137000004994,
+          "usage": {
+            "prompt_tokens": null,
+            "completion_tokens": 4
+          },
+          "text": ", glass lamp,",
+          "finish_reason": "length",
+          "text_sha256": "7b40f9c0d9c6f28dca70b9751ff3fae3b57c40569f996c5c2325caae2c006a50",
+          "rss_bytes": 3497746432,
+          "delta": {
+            "rbitnet_inference_prefill_ms_sum": 0,
+            "rbitnet_inference_decode_ms_sum": 0,
+            "rbitnet_core_gpu_gemv_calls_total": 0,
+            "rbitnet_core_gpu_upload_bytes_total": 0,
+            "rbitnet_core_gpu_download_bytes_total": 0,
+            "rbitnet_core_llama_cuda_batch_projections_total": 0,
+            "rbitnet_core_i2s_cuda_gemv_calls_total": 0,
+            "rbitnet_core_prefix_cache_hits_total": 1,
+            "rbitnet_core_q4k_pool_ns_total": 0,
+            "rbitnet_core_q4k_pool_outside_work_ns_total": 0
+          }
+        }
+      ],
+      "after_cancel": {
+        "wall_ms": 375.81779999891296,
+        "usage": {
+          "completion_tokens": 4,
+          "prompt_tokens": 386,
+          "total_tokens": 390
+        },
+        "text": ", glass lamp,",
+        "finish_reason": "length",
+        "text_sha256": "7b40f9c0d9c6f28dca70b9751ff3fae3b57c40569f996c5c2325caae2c006a50",
+        "rss_bytes": 3497660416,
+        "delta": {
+          "rbitnet_inference_prefill_ms_sum": 120,
+          "rbitnet_inference_decode_ms_sum": 112,
+          "rbitnet_core_gpu_gemv_calls_total": 0,
+          "rbitnet_core_gpu_upload_bytes_total": 0,
+          "rbitnet_core_gpu_download_bytes_total": 0,
+          "rbitnet_core_llama_cuda_batch_projections_total": 0,
+          "rbitnet_core_i2s_cuda_gemv_calls_total": 0,
+          "rbitnet_core_prefix_cache_hits_total": 1,
+          "rbitnet_core_q4k_pool_ns_total": 0,
+          "rbitnet_core_q4k_pool_outside_work_ns_total": 0
+        }
+      }
+    }
+  ]
+}
