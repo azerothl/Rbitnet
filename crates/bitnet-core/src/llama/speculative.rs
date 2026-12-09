@@ -3,6 +3,8 @@
 //! rejection yields p(t)/(1-p(d)), t!=d, the usual residual correction.
 //! One target draw per emitted token also preserves seeded RNG consumption.
 
+use std::collections::HashMap;
+
 pub(super) fn enabled() -> bool {
     matches!(
         std::env::var("RBITNET_SPECULATIVE_PLD").as_deref(),
@@ -26,6 +28,9 @@ impl CostGuard {
     pub fn permits(&self) -> bool {
         !self.suppressed
     }
+    pub fn calibrated(&self) -> bool {
+        self.serial_samples >= 3
+    }
     pub fn serial(&mut self, ns: u64) {
         self.serial_samples += 1;
         if self.serial_samples == 1 {
@@ -40,7 +45,7 @@ impl CostGuard {
     pub fn verification(&mut self, ns: u64, advance: usize) {
         let adaptive = std::env::var("RBITNET_SPECULATIVE_ADAPTIVE").as_deref() != Ok("0");
         if adaptive
-            && self.serial_samples >= 3
+            && self.calibrated()
             && advance > 0
             && ns as f64 / advance as f64 > self.serial_ns * 1.1
         {
@@ -62,6 +67,79 @@ pub(super) fn propose(history: &[u32], limit: usize) -> Vec<u32> {
         }
     }
     Vec::new()
+}
+
+const NGRAM: usize = 4;
+const INITIAL_WIDTH: usize = 4;
+
+/// Request-local lookup over the prompt and confirmed tokens. Keep a few recent
+/// occurrences so an incomplete or ambiguous match cannot crowd out every candidate.
+pub(super) struct IndexedLookup {
+    positions: HashMap<[u32; NGRAM], [Option<usize>; 4]>,
+    next_end: usize,
+    width: usize,
+    max_width: usize,
+}
+
+impl IndexedLookup {
+    pub fn from_env(max_width: usize) -> Option<Self> {
+        (std::env::var("RBITNET_SPECULATIVE_INDEXED").as_deref() == Ok("1"))
+            .then(|| Self::new(max_width))
+    }
+
+    fn new(max_width: usize) -> Self {
+        Self {
+            positions: HashMap::new(),
+            next_end: NGRAM,
+            width: INITIAL_WIDTH.min(max_width),
+            max_width,
+        }
+    }
+
+    pub fn propose(&mut self, history: &[u32], available: usize) -> Vec<u32> {
+        let limit = self.width.min(available);
+        if limit == 0 || history.len() <= NGRAM {
+            return Vec::new();
+        }
+        for end in self.next_end..history.len() {
+            let key: [u32; NGRAM] = history[end - NGRAM..end].try_into().unwrap();
+            let matches = self.positions.entry(key).or_default();
+            matches.rotate_right(1);
+            matches[0] = Some(end);
+        }
+        self.next_end = history.len();
+
+        let suffix = history.len() - NGRAM;
+        let key: [u32; NGRAM] = history[suffix..].try_into().unwrap();
+        let best = self.positions.get(&key).and_then(|ends| {
+            ends.iter().flatten().copied().max_by_key(|&end| {
+                let start = end - NGRAM;
+                let preceding_match = history[..start]
+                    .iter()
+                    .rev()
+                    .zip(history[..suffix].iter().rev())
+                    .take(12)
+                    .take_while(|(a, b)| a == b)
+                    .count();
+                (preceding_match, (history.len() - end).min(limit), end)
+            })
+        });
+        best.map_or_else(Vec::new, |end| {
+            history[end..(end + limit).min(history.len())].to_vec()
+        })
+    }
+
+    /// Permit one probe at the next width when the current block matched at
+    /// least 75%. A small block may be unprofitable even when all guesses match.
+    pub fn observe(&mut self, offered: usize, accepted: usize) -> bool {
+        let previous_width = self.width;
+        if offered == self.width && accepted * 4 >= offered * 3 {
+            self.width = (self.width * 2).min(self.max_width);
+        } else if accepted * 2 < offered {
+            self.width = (self.width / 2).max(1);
+        }
+        self.width > previous_width
+    }
 }
 
 pub(super) struct Decision {
@@ -130,6 +208,19 @@ mod tests {
         assert_eq!(propose(&[1, 2, 3, 4, 1, 2, 8, 1, 2, 3, 4], 4), [1, 2, 8, 1]);
         assert!(propose(&[1, 2, 3], 8).is_empty());
         assert!(propose(&[1, 2, 1, 2], 0).is_empty());
+    }
+    #[test]
+    fn indexed_lookup_prefers_matching_context_and_bounds_growth() {
+        let mut lookup = super::IndexedLookup::new(15);
+        let history = [9, 1, 2, 3, 4, 10, 8, 1, 2, 3, 4, 11, 9, 1, 2, 3, 4];
+        assert_eq!(lookup.propose(&history, 1), [10]);
+        assert_eq!(lookup.propose(&history, 15), [10, 8, 1, 2]);
+        assert!(lookup.observe(4, 3));
+        assert_eq!(lookup.propose(&history, 15), [10, 8, 1, 2, 3, 4, 11, 9]);
+        assert!(lookup.observe(8, 8));
+        assert!(!lookup.observe(15, 15));
+        assert!(!lookup.observe(15, 1));
+        assert_eq!(lookup.width, 7);
     }
     #[test]
     fn rollback_boundary_tracks_all_first_and_partial_rejections_eos_and_budget() {
