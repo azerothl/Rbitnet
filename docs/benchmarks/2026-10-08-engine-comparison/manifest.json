@@ -1,0 +1,15 @@
+{
+  "threads": 16,
+  "context": 1024,
+  "startup_timeout": 180,
+  "models": [
+    {
+      "id": "llama32-1b",
+      "architecture": "llama",
+      "gguf": "[local path redacted]",
+      "tokenizer": "[local path redacted]",
+      "ollama": "rbitnet-bench-llama32-1b:q4_k_m",
+      "quantization": "Q4_K_M"
+    }
+  ]
+}
