@@ -104,7 +104,7 @@ The host waited at eight stream synchronizations during prefill
 (380 ms on 1B and 2,367 ms on 8B). Those waits overlap GPU work
 and cannot be added to GPU kernel time.
 
-## Candidate projection ablation
+## Historical projection ablation
 
 At `90ad471`, we compared the existing Tensor Core mode with the
 experimental cuBLAS fast-TF32 path for Q4_K projections. Both modes
@@ -142,8 +142,8 @@ at 64 tokens.
 
 At 1,024 tokens the decode medians were 383.2 versus 392.6 tok/s on
 1B and 92.2 versus 91.8 tok/s on 8B. HTTP median latency is still
-2.23× llama.cpp on 1B and 3.89× on 8B. The cuBLAS variant remains
-experimental.
+2.23× llama.cpp on 1B and 3.89× on 8B. These timings document the
+historical cuBLAS experiment.
 
 The 8B cuBLAS capture attributed 1,599.8 ms (60.6% of GPU kernel
 time) to dequantizing Q4_K weights to F32, 406.3 ms (15.4%) to
@@ -227,7 +227,11 @@ python scripts/benchmark_llama_cuda_prefill.py --manifest local.json --output ta
 For the numeric gate, put the candidate's CUDA runtime libraries on
 `PATH`, set `RBITNET_CUDA_QUANT_LIB` to the native DLL, and set
 `RBITNET_TEST_GGUF` and `RBITNET_TOKENIZER` to the corresponding
-model files. Set `RBITNET_CUDA_TENSOR_TEST=cublas` and run
+model files. Set `RBITNET_CUDA_TENSOR_TEST=1` and run
 `cargo test -p bitnet-core --lib --release optional_real_tensor_prefill_teacher_forcing_matches_simt -- --nocapture --test-threads 1`.
-Use `RBITNET_CUDA_TENSOR_TEST=1` for the compensated Tensor Core
-control.
+
+The historical fast-TF32 cuBLAS variant is available at [the measured
+revision `8068e0c`](https://github.com/azerothl/Rbitnet/tree/8068e0c).
+Use that revision and `RBITNET_CUDA_TENSOR_TEST=cublas` to reproduce its
+numerical rejection. The current candidate uses the compensated Tensor
+Core and SIMT paths.

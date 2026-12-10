@@ -29,7 +29,6 @@ pub struct PerfSnapshot {
 
     pub gpu_split_attention_queries: u64,
     pub gpu_tensor_gemm_calls: u64,
-    pub gpu_llama_q4k_cublas_calls: u64,
     pub scratch_alloc_bytes: u64,
     pub scratch_reuse_hits: u64,
     pub kv_write_bytes: u64,
@@ -102,7 +101,6 @@ struct PerfCounters {
 
     gpu_split_attention_queries: AtomicU64,
     gpu_tensor_gemm_calls: AtomicU64,
-    gpu_llama_q4k_cublas_calls: AtomicU64,
     scratch_alloc_bytes: AtomicU64,
     scratch_reuse_hits: AtomicU64,
     kv_write_bytes: AtomicU64,
@@ -221,9 +219,6 @@ pub(crate) fn record_gpu_tensor_gemm(calls: u64) {
     perf()
         .gpu_tensor_gemm_calls
         .fetch_add(calls, Ordering::Relaxed);
-}
-pub(crate) fn record_llama_q4k_cublas(calls: u64) {
-    perf().gpu_llama_q4k_cublas_calls.fetch_add(calls, Ordering::Relaxed);
 }
 
 pub fn record_gpu_transfer(upload_bytes: u64, download_bytes: u64, gemv_calls: u64) {
@@ -474,7 +469,6 @@ pub fn snapshot() -> PerfSnapshot {
 
         gpu_split_attention_queries: p.gpu_split_attention_queries.load(Ordering::Relaxed),
         gpu_tensor_gemm_calls: p.gpu_tensor_gemm_calls.load(Ordering::Relaxed),
-        gpu_llama_q4k_cublas_calls: p.gpu_llama_q4k_cublas_calls.load(Ordering::Relaxed),
         scratch_alloc_bytes: p.scratch_alloc_bytes.load(Ordering::Relaxed),
         scratch_reuse_hits: p.scratch_reuse_hits.load(Ordering::Relaxed),
         kv_write_bytes: p.kv_write_bytes.load(Ordering::Relaxed),
@@ -609,11 +603,6 @@ pub fn prometheus_text() -> String {
         "rbitnet_core_gpu_tensor_gemm_calls_total",
         "Actual Tensor Core GEMM kernel launches",
         snap.gpu_tensor_gemm_calls
-    );
-    counter!(
-        "rbitnet_core_gpu_llama_q4k_cublas_calls_total",
-        "Q4_K Llama prefill projections executed through cuBLAS",
-        snap.gpu_llama_q4k_cublas_calls
     );
     counter!(
         "rbitnet_core_speculative_verify_blocks_total",

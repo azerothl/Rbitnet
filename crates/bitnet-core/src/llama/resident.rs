@@ -189,7 +189,6 @@ pub(super) struct Resident {
     graphs: bool,
     split_layers: u64,
     tensor_gemm_calls: Option<unsafe extern "C" fn(*mut c_void) -> u32>,
-    q4k_cublas_calls: Option<unsafe extern "C" fn(*mut c_void) -> u32>,
     snapshots: Option<SnapshotApi>,
     prefixes: crate::native::prefix::PrefixStore<SavedPrefix>,
     kv_bytes_per_token: usize,
@@ -433,22 +432,6 @@ impl Resident {
                 .ok()
                 .map(|query| *query)
         };
-        let mut q4k_cublas_calls = None;
-        if prefill.is_some() && !crate::context_native::enabled()
-            && std::env::var("RBITNET_CUDA_PREFILL_Q4K_CUBLAS").as_deref() == Ok("1")
-        {
-            type ConfigureCublas = unsafe extern "C" fn(*mut c_void) -> i32;
-            let enabled = unsafe {
-                lib.get::<ConfigureCublas>(b"rbitnet_cuda_llama_configure_q4k_cublas\0")
-                    .ok()
-                    .zip(lib.get::<SplitLayers>(b"rbitnet_cuda_llama_q4k_cublas_calls\0").ok())
-                    .filter(|(configure, _)| configure(context as *mut c_void) == 0)
-            };
-            q4k_cublas_calls = enabled.map(|(_, query)| *query);
-            if q4k_cublas_calls.is_none() {
-                tracing::warn!("Q4_K cuBLAS prefill unavailable for this CUDA library or context");
-            }
-        }
         tracing::info!(
             graphs = cfg.graphs != 0,
             split_layers,
@@ -473,7 +456,6 @@ impl Resident {
             split_layers,
             snapshots,
             tensor_gemm_calls,
-            q4k_cublas_calls,
             prefixes: crate::native::prefix::PrefixStore::from_env(),
             kv_bytes_per_token,
             pages,
@@ -737,9 +719,6 @@ impl Resident {
             }
             crate::perf::record_split_attention(self.split_layers * chunk.len() as u64);
             self.record_tensor_gemm();
-            if let Some(query) = self.q4k_cublas_calls {
-                crate::perf::record_llama_q4k_cublas(unsafe { query(self.context as *mut c_void) } as u64);
-            }
             crate::perf::record_gpu_transfer(
                 (self.prefill_embeddings.len() * 4 + 4) as u64,
                 if mode == 1 {
@@ -954,11 +933,9 @@ mod tests {
     use super::*;
     #[test]
     fn optional_real_tensor_prefill_teacher_forcing_matches_simt() {
-        let cublas = match std::env::var("RBITNET_CUDA_TENSOR_TEST").as_deref() {
-            Ok("1") => false,
-            Ok("cublas") => true,
-            _ => return,
-        };
+        if std::env::var("RBITNET_CUDA_TENSOR_TEST").as_deref() != Ok("1") {
+            return;
+        }
         let gguf = std::env::var("RBITNET_TEST_GGUF").expect("real GGUF required");
         let tokenizer = tokenizers::Tokenizer::from_file(
             std::env::var("RBITNET_TOKENIZER").expect("tokenizer required"),
@@ -972,12 +949,10 @@ mod tests {
                 .unwrap();
         std::env::set_var("RBITNET_CUDA_PREFILL", "1");
         std::env::set_var("RBITNET_CUDA_PREFILL_TF32X3", "0");
-        std::env::set_var("RBITNET_CUDA_PREFILL_Q4K_CUBLAS", "0");
         let mut reference = Resident::new(&model).unwrap();
         std::env::set_var("RBITNET_CUDA_PREFILL_TF32X3", "1");
-        std::env::set_var("RBITNET_CUDA_PREFILL_Q4K_CUBLAS", if cublas { "1" } else { "0" });
         let mut tensor = Resident::new(&model).unwrap();
-        let before = crate::perf::snapshot();
+        let before = crate::perf::snapshot().gpu_tensor_gemm_calls;
         let mut checked = 0;
         let mut worst_kl: f64 = 0.0;
         let mut worst_nll_delta: f64 = 0.0;
@@ -1017,11 +992,7 @@ mod tests {
                 }
             }
         }
-        let after = crate::perf::snapshot();
-        assert!(after.gpu_tensor_gemm_calls > before.gpu_tensor_gemm_calls);
-        if cublas {
-            assert!(after.gpu_llama_q4k_cublas_calls > before.gpu_llama_q4k_cublas_calls);
-        }
+        assert!(crate::perf::snapshot().gpu_tensor_gemm_calls > before);
         eprintln!("Teacher-forced positions={checked}, worst KL={worst_kl:.3e}, worst abs NLL delta={worst_nll_delta:.3e}; argmax and logits within tolerance");
     }
     #[test]

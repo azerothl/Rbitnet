@@ -140,9 +140,7 @@ struct ResidentLlama {
     size_t attention_scratch_size=0;
     bool split_kv=false;
     bool tf32_prefill=false;
-    bool q4k_cublas_prefill=false;
     unsigned tensor_gemm_calls=0;
-    unsigned q4k_cublas_calls=0;
     unsigned filled=0,kv_format=0;size_t kv_layer_bytes=0;unsigned *kv_invalid=nullptr;bool kv_poisoned=false;
     cudaStream_t stream=nullptr;
     cudaGraph_t graphs[3]={};
@@ -363,15 +361,6 @@ int rbitnet_cuda_llama_configure_tensor_prefill(void *p,unsigned enabled) {
     }
     r->tf32_prefill=wanted;return 0;
 }
-int rbitnet_cuda_llama_configure_q4k_cublas(void *p) {
-    auto *r=static_cast<ResidentLlama*>(p);
-    if(!r || r->paged || r->kv_format || !tf32_prefill_supported())return 1;
-    r->q4k_cublas_prefill=true;
-    return 0;
-}
-unsigned rbitnet_cuda_llama_q4k_cublas_calls(void *p) {
-    auto *r=static_cast<ResidentLlama*>(p);return r?r->q4k_cublas_calls:0;
-}
 static int llama_prefill_impl(void *context,const float *embeddings,unsigned pos,unsigned count,
     unsigned mode,float *logits,unsigned *token,bool all) {
     auto *r=static_cast<ResidentLlama*>(context);
@@ -392,12 +381,6 @@ static int llama_prefill_impl(void *context,const float *embeddings,unsigned pos
         if(!b->init(c.embd,c.ffn,stride)) {delete b;return 3;}r->block=b;
     }
     auto &p=r->block->p;
-    const size_t q4k_elements=size_t(c.embd)*std::max(c.embd,c.ffn);
-    // At 64 tokens the measured dequantization and cuBLAS overheads exceed
-    // the fused projection cost on both reference models.
-    const bool q4k_cublas=r->q4k_cublas_prefill && !all && count==LlamaBlock::capacity
-        && r->block->prepare_q4k_workspace(q4k_elements,r->stream);
-    r->q4k_cublas_calls=0;
     if(r->split_kv && !r->block_attention_scratch && !r->alloc(r->block_attention_scratch,r->attention_scratch_size*LlamaBlock::capacity))return 3;
     if(all && !r->block->init_verify(c.vocab))return 3;
     if(cudaMemcpyAsync(p[0],embeddings,size_t(count)*c.embd*sizeof(float),cudaMemcpyHostToDevice,r->stream)!=cudaSuccess
@@ -411,12 +394,6 @@ static int llama_prefill_impl(void *context,const float *embeddings,unsigned pos
     if(use_graph && cudaStreamBeginCapture(r->stream,cudaStreamCaptureModeThreadLocal)!=cudaSuccess)return 9;
     auto matrix=[&](const RbitnetLlamaMatrix &m,const float *x,float *y) {
         QuantKind kind;resident_kind(m.type,kind);
-        if(q4k_cublas && kind==QuantKind::Q4_K && size_t(m.cols)*m.rows<=q4k_elements
-            && r->block->q4k_cublas(m,x,count,y,r->stream)) {
-            ++r->q4k_cublas_calls;
-            if(uses_tensor(m))--tensor_calls;
-            return;
-        }
         if(r->kv_format)launch_ordered_gemm(kind,static_cast<const uint8_t*>(m.weights),m.row_bytes,x,m.cols,m.rows,count,y,r->stream,0);
         else launch_prefill_gemm(kind,m.weights,m.row_bytes,x,m.cols,m.rows,count,y,r->stream,uses_tensor(m));
     };

@@ -20,8 +20,6 @@ MODES = {
     "serial": {"RBITNET_CUDA_PREFILL": "0", "RBITNET_CUDA_PREFILL_TF32X3": "0"},
     "simt": {"RBITNET_CUDA_PREFILL": "1", "RBITNET_CUDA_PREFILL_TF32X3": "0"},
     "tensor": {"RBITNET_CUDA_PREFILL": "1", "RBITNET_CUDA_PREFILL_TF32X3": "1"},
-    "cublas": {"RBITNET_CUDA_PREFILL": "1", "RBITNET_CUDA_PREFILL_TF32X3": "1",
-               "RBITNET_CUDA_PREFILL_Q4K_CUBLAS": "1"},
     "auto": {"RBITNET_CUDA_PREFILL": "auto"},
     "ollama": {},
 }
@@ -134,7 +132,7 @@ def main():
     parser.add_argument("--serial-repeats", type=int, help="Use a smaller sample for the slow serial control")
     parser.add_argument("--ollama-repeats", type=int, default=3)
     parser.add_argument("--nsys", type=Path)
-    parser.add_argument("--profile-modes", nargs="+", choices=("serial", "simt", "tensor", "cublas", "auto"),
+    parser.add_argument("--profile-modes", nargs="+", choices=("serial", "simt", "tensor", "auto"),
                         default=["serial", "simt", "tensor"])
     parser.add_argument("--modes", nargs="+", choices=MODES,
                         default=["llama.cpp", "serial", "simt", "tensor", "ollama"])

@@ -24,8 +24,6 @@ extern "C" {
 
 /* Package ABI. Bump when bundled server and library must be upgraded together. */
 RBITNET_CUDA_API unsigned rbitnet_cuda_quant_abi_version(void);
-RBITNET_CUDA_API int rbitnet_cuda_llama_configure_q4k_cublas(void *context);
-RBITNET_CUDA_API unsigned rbitnet_cuda_llama_q4k_cublas_calls(void *context);
 
 /* Optional unified model-managed allocation ledger. The limit covers Rust-owned
  * weights and every native KV/activation/snapshot/scratch allocation. It excludes
