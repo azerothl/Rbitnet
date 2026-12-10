@@ -1,0 +1,71 @@
+{
+  "mode": "control",
+  "historical_reference_ms": 823.8,
+  "target_ms": 988.56,
+  "gap_http_ms": 392.9857999880892,
+  "http": {
+    "complete_requests": 12,
+    "streams": 12,
+    "prefill_ms_p50": 650.5,
+    "decode_ms_p50": 712.0,
+    "decode_tok_s_p50": 89.88923629262135,
+    "residual_ms_p50": 9.24615002097562,
+    "sse_ttft_ms_p50": 678.7890999985393,
+    "http_ms_p50": 1381.5457999880891
+  },
+  "trace": {
+    "tokens": 256,
+    "blocks": 5,
+    "fused_registers_and_smem_bytes": [
+      [
+        128,
+        16384
+      ]
+    ],
+    "medians": {
+      "GPU span": 146.133261,
+      "GPU sum": 145.484702,
+      "attention F32 tiled": 6.522694,
+      "down Q4_K MMQ": 16.9765,
+      "down Q6_K MMQ": 16.092709,
+      "down TF32x3": 11.325444000000001,
+      "gate/up/SiLU fused": 45.489293999999994,
+      "kernel launches": 481,
+      "key Q4_K MMQ": 2.874582,
+      "key TF32x3": 2.734839,
+      "other": 4.5574019999999935,
+      "output Q4_K MMQ": 7.961504,
+      "output Q4_K Q8": 2.5505809999999998,
+      "query Q4_K MMQ": 7.883516000000001,
+      "query Q4_K Q8": 2.551252,
+      "value TF32x3": 14.678917000000002
+    }
+  },
+  "planning_budgets": {
+    "prefill_budget_ms_at_observed_decode": 267.3138499790243,
+    "prefill_budget_ms_at_reference_decode": 371.52080351134657,
+    "decode_budget_ms_at_observed_prefill": 328.8138499790243,
+    "decode_tok_s_at_observed_prefill": 194.63900320525636
+  },
+  "four_block_linear_fusion_ceiling_ms": 181.95717599999998,
+  "short_decode_trace": {
+    "graphs": 10,
+    "medians": {
+      "GPU sum": 10.719531999999997,
+      "query GEMV": 0.63237,
+      "all GEMV": 9.500149999999994,
+      "key GEMV": 0.22625249999999997,
+      "value GEMV": 0.3022275000000001,
+      "attention": 0.6060415000000001,
+      "output GEMV": 0.6279615,
+      "gate GEMV": 1.7095845,
+      "all FFN GEMV": 6.922475499999997,
+      "up GEMV": 1.7338239999999998,
+      "down GEMV": 3.1510059999999998,
+      "head GEMV": 0.7755185,
+      "GPU span": 10.7934205,
+      "within-graph kernel gap": 0.07511450000000597,
+      "GEMV share percent": 88.62473186033324
+    }
+  }
+}

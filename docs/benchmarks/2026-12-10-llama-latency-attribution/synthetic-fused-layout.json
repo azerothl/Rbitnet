@@ -1,0 +1,30 @@
+{
+  "rows": 14336,
+  "input_width": 4096,
+  "tokens": 256,
+  "weight_banks": 4,
+  "output_values_compared_per_bank": 3670016,
+  "all_projection_output_bits_match": true,
+  "gpu_before": {
+    "temperature_c": 36,
+    "utilization_percent": 12,
+    "memory_mib": 10369
+  },
+  "gpu_after": {
+    "temperature_c": 36,
+    "utilization_percent": 13,
+    "memory_mib": 10377
+  },
+  "medians_ms": {
+    "control": 1.5624959999999999,
+    "padded": 1.534976
+  },
+  "paired_change_median_percent": -1.866985666466403,
+  "padded_faster_pairs": 26,
+  "paired_changes_median_percent_by_bank": {
+    "0": -8.352868969088517,
+    "1": -1.5697760798835558,
+    "2": -8.574411659931236,
+    "3": -1.8688524590164013
+  }
+}
