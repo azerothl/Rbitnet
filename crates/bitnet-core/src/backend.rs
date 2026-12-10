@@ -39,15 +39,8 @@ impl BackendKind {
         Self::select_from_value(&raw, "", Self::detect_best)
     }
 
-    /// Automatic selection must account for what the model executor implements.
-    /// Explicit accelerator requests remain explicit and are validated at load.
-    pub(crate) fn from_env_for_architecture(architecture: &str) -> Self {
-        let raw = std::env::var("RBITNET_BACKEND").unwrap_or_else(|_| "auto".into());
-        Self::select_from_value(&raw, architecture, Self::detect_best)
-    }
-
-    fn select_from_value(raw: &str, architecture: &str, detect: impl FnOnce() -> Self) -> Self {
-        let explicit = match raw.trim().to_ascii_lowercase().as_str() {
+    pub(crate) fn explicit_from_value(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
             "cpu" => Some(Self::Cpu),
             "cuda" => Some(Self::Cuda),
             "hybrid" | "cpu-gpu" | "gpu-cpu" => Some(Self::Hybrid),
@@ -55,8 +48,17 @@ impl BackendKind {
             "vulkan" | "intel" | "level-zero" | "oneapi" => Some(Self::Vulkan),
             "metal" => Some(Self::Metal),
             _ => None,
-        };
-        match explicit {
+        }
+    }
+
+    /// Automatic selection accounts for what the model executor implements.
+    /// Explicit accelerator requests remain explicit and are validated at load.
+    pub(crate) fn select_from_value(
+        raw: &str,
+        architecture: &str,
+        detect: impl FnOnce() -> Self,
+    ) -> Self {
+        match Self::explicit_from_value(raw) {
             Some(kind) => kind,
             None if architecture == "mixtral" => Self::Cpu,
             None => detect(),

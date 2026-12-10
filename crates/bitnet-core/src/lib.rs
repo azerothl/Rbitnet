@@ -26,6 +26,7 @@ pub mod cancel;
 pub(crate) mod context_capacity;
 pub mod deepseek2;
 pub mod error;
+mod execution_profile;
 pub mod experimental_flashinfer;
 pub mod fused_batch;
 pub mod ggml;

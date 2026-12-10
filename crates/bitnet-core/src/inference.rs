@@ -12,6 +12,7 @@ use std::time::Instant;
 
 use crate::backend::BackendKind;
 use crate::error::{BitNetError, Result};
+pub use crate::execution_profile::ExecutionProfile;
 use crate::gguf::GgufArchive;
 use crate::loaders::{
     dispatch_gguf_executor, dispatch_gguf_executor_for_load, family_override_token,
@@ -42,6 +43,7 @@ pub struct EngineModelMetadata {
     pub quantization: Option<String>,
     pub backend: String,
     pub backend_accelerated: bool,
+    pub execution_profile: ExecutionProfile,
     pub hybrid_offload: Option<String>,
     pub perf: crate::perf::PerfSnapshot,
     pub ready: bool,
@@ -90,6 +92,7 @@ struct EngineInner {
     toy: Option<ToyLlm>,
     stub: bool,
     backend_kind: BackendKind,
+    execution_profile: ExecutionProfile,
     model_family: String,
     scheduler: ContinuousBatchScheduler,
     prefix_cache_enabled: bool,
@@ -152,11 +155,8 @@ impl Engine {
             .as_deref()
             .map(resolve_architecture_key)
             .unwrap_or_else(model_family_when_no_gguf);
-        let backend_kind = if stub || toy.is_some() {
-            BackendKind::Cpu
-        } else {
-            BackendKind::from_env_for_architecture(&model_family)
-        };
+        let (backend_kind, execution_profile) =
+            ExecutionProfile::resolve(&model_family, gguf.as_deref(), stub || toy.is_some())?;
         let prefix_cache_enabled = matches!(
             std::env::var("RBITNET_PREFIX_CACHE").as_deref(),
             Ok("1") | Ok("true") | Ok("yes")
@@ -183,6 +183,7 @@ impl Engine {
                 toy,
                 stub,
                 backend_kind,
+                execution_profile,
                 model_family,
                 scheduler,
                 prefix_cache_enabled,
@@ -205,7 +206,8 @@ impl Engine {
         let gguf = Arc::new(GgufArchive::mmap_path(path)?);
         check_load_memory_budget(gguf.as_ref())?;
         let model_family = resolve_architecture_key(&gguf);
-        let backend_kind = BackendKind::from_env_for_architecture(&model_family);
+        let (backend_kind, execution_profile) =
+            ExecutionProfile::resolve(&model_family, Some(&gguf), false)?;
         let model_path = Some(path.to_path_buf());
         let tokenizer_dir = tokenizer_dir_for_load(Some(path), None);
         let executor = build_executor(
@@ -223,6 +225,7 @@ impl Engine {
                 toy: None,
                 stub: false,
                 backend_kind,
+                execution_profile,
                 model_family,
                 scheduler,
                 prefix_cache_enabled: false,
@@ -257,7 +260,8 @@ impl Engine {
         let gguf = Arc::new(GgufArchive::mmap_path(path)?);
         check_load_memory_budget(gguf.as_ref())?;
         let model_family = resolve_architecture_key_for_load(&gguf, architecture_override);
-        let backend_kind = BackendKind::from_env_for_architecture(&model_family);
+        let (backend_kind, execution_profile) =
+            ExecutionProfile::resolve(&model_family, Some(&gguf), false)?;
         let model_path = Some(path.to_path_buf());
         let tokenizer_dir = tokenizer_dir_for_load(Some(path), tokenizer_override);
         let executor = build_executor_for_load(
@@ -275,6 +279,7 @@ impl Engine {
                 toy: None,
                 stub: false,
                 backend_kind,
+                execution_profile,
                 model_family,
                 scheduler,
                 prefix_cache_enabled: false,
@@ -390,6 +395,7 @@ impl Engine {
             quantization: gguf.and_then(|g| g.quantization_summary()),
             backend: self.inner.backend_kind.as_str().to_string(),
             backend_accelerated: self.backend_accelerated(),
+            execution_profile: self.execution_profile(),
             hybrid_offload: self
                 .inner
                 .executor
@@ -470,6 +476,10 @@ impl Engine {
 
     pub fn backend_kind(&self) -> &'static str {
         self.inner.backend_kind.as_str()
+    }
+
+    pub fn execution_profile(&self) -> ExecutionProfile {
+        self.inner.execution_profile
     }
 
     pub fn model_family(&self) -> &str {
@@ -767,6 +777,7 @@ pub fn stub_engine() -> Engine {
             toy: None,
             stub: true,
             backend_kind: BackendKind::Cpu,
+            execution_profile: ExecutionProfile::STUB_OR_TOY,
             model_family: "stub".into(),
             scheduler: ContinuousBatchScheduler::from_env(),
             prefix_cache_enabled: false,
@@ -881,6 +892,7 @@ mod tests {
                 toy: Some(ToyLlm::new(42)),
                 stub: false,
                 backend_kind: BackendKind::Cpu,
+                execution_profile: ExecutionProfile::STUB_OR_TOY,
                 model_family: "toy".into(),
                 scheduler: ContinuousBatchScheduler::from_env(),
                 prefix_cache_enabled: false,
