@@ -1,0 +1,58 @@
+[
+  {
+    "id": "capital",
+    "kind": "quality",
+    "messages": "[redacted]",
+    "expected": "paris",
+    "prompt": "[redacted]",
+    "long_note_lines": 0
+  },
+  {
+    "id": "arithmetic",
+    "kind": "quality",
+    "messages": "[redacted]",
+    "expected": "56",
+    "prompt": "[redacted]",
+    "long_note_lines": 0
+  },
+  {
+    "id": "memory",
+    "kind": "quality",
+    "messages": "[redacted]",
+    "expected": "orion",
+    "prompt": "[redacted]",
+    "long_note_lines": 0
+  },
+  {
+    "id": "throughput-0",
+    "kind": "throughput",
+    "messages": "[redacted]",
+    "expected": null,
+    "prompt": "[redacted]",
+    "long_note_lines": 0
+  },
+  {
+    "id": "throughput-1",
+    "kind": "throughput",
+    "messages": "[redacted]",
+    "expected": null,
+    "prompt": "[redacted]",
+    "long_note_lines": 0
+  },
+  {
+    "id": "throughput-2",
+    "kind": "throughput",
+    "messages": "[redacted]",
+    "expected": null,
+    "prompt": "[redacted]",
+    "long_note_lines": 0
+  },
+  {
+    "id": "throughput-3",
+    "kind": "throughput",
+    "messages": "[redacted]",
+    "expected": null,
+    "prompt": "[redacted]",
+    "long_note_lines": 0
+  }
+]

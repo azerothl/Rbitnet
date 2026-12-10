@@ -1,0 +1,85 @@
+{
+  "source": "llama.cpp",
+  "llama_cpp_error": "[diagnostic details redacted]",
+  "fixtures": [
+    {
+      "prompt": "[redacted]",
+      "actual_prompt_tokens": 64,
+      "id": "warmup",
+      "prompt_tokens": 64,
+      "max_tokens": 8
+    },
+    {
+      "prompt": "[redacted]",
+      "actual_prompt_tokens": 63,
+      "id": "p64-n32-1",
+      "prompt_tokens": 64,
+      "max_tokens": 32,
+      "successive": 1
+    },
+    {
+      "prompt": "[redacted]",
+      "actual_prompt_tokens": 63,
+      "id": "p64-n32-2",
+      "prompt_tokens": 64,
+      "max_tokens": 32,
+      "successive": 2
+    },
+    {
+      "prompt": "[redacted]",
+      "actual_prompt_tokens": 63,
+      "id": "p64-n32-3",
+      "prompt_tokens": 64,
+      "max_tokens": 32,
+      "successive": 3
+    },
+    {
+      "prompt": "[redacted]",
+      "actual_prompt_tokens": 253,
+      "id": "p256-n32-1",
+      "prompt_tokens": 256,
+      "max_tokens": 32,
+      "successive": 1
+    },
+    {
+      "prompt": "[redacted]",
+      "actual_prompt_tokens": 253,
+      "id": "p256-n32-2",
+      "prompt_tokens": 256,
+      "max_tokens": 32,
+      "successive": 2
+    },
+    {
+      "prompt": "[redacted]",
+      "actual_prompt_tokens": 253,
+      "id": "p256-n32-3",
+      "prompt_tokens": 256,
+      "max_tokens": 32,
+      "successive": 3
+    },
+    {
+      "prompt": "[redacted]",
+      "actual_prompt_tokens": 1022,
+      "id": "p1024-n32-1",
+      "prompt_tokens": 1024,
+      "max_tokens": 32,
+      "successive": 1
+    },
+    {
+      "prompt": "[redacted]",
+      "actual_prompt_tokens": 1022,
+      "id": "p1024-n32-2",
+      "prompt_tokens": 1024,
+      "max_tokens": 32,
+      "successive": 2
+    },
+    {
+      "prompt": "[redacted]",
+      "actual_prompt_tokens": 1022,
+      "id": "p1024-n32-3",
+      "prompt_tokens": 1024,
+      "max_tokens": 32,
+      "successive": 3
+    }
+  ]
+}
