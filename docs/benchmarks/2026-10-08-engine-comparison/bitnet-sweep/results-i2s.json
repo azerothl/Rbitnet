@@ -1,0 +1,106 @@
+{
+  "started_utc": "2026-10-08T20:14:37Z",
+  "protocol": {
+    "model": "microsoft/bitnet-b1.58-2B-4T-gguf ggml-model-i2_s.gguf",
+    "note": "No BitNet 1B GGUF is in the curated catalog. The Hub file ggml-model-i2_s.gguf is general.architecture=bitnet-b1.58, 210 tensors of ggml type 36, file_type 40, 2.4B-class (embedding 2560, 30 layers). Rbitnet only dispatches architecture bitnet and only implements TQ1_0/TQ2_0 (types 34/35).",
+    "successive_requests": 3,
+    "sizes": [
+      {
+        "id": "p64-n32",
+        "prompt_tokens": 64,
+        "max_tokens": 32
+      },
+      {
+        "id": "p256-n32",
+        "prompt_tokens": 256,
+        "max_tokens": 32
+      },
+      {
+        "id": "p1024-n32",
+        "prompt_tokens": 1024,
+        "max_tokens": 32
+      }
+    ],
+    "temperature": 0,
+    "cache_prompt": "[redacted]",
+    "context": 2048
+  },
+  "rows": [
+    {
+      "model": "bitnet-b158-2b",
+      "engine": "llama.cpp",
+      "backend": "cpu",
+      "status": "error",
+      "error": "[diagnostic details redacted]",
+      "samples": []
+    },
+    {
+      "model": "bitnet-b158-2b",
+      "engine": "ollama",
+      "backend": "cpu",
+      "status": "error",
+      "error": "[diagnostic details redacted]",
+      "samples": []
+    },
+    {
+      "model": "bitnet-b158-2b",
+      "parameters": "2.4B",
+      "quantization": "I2_S / TQ1_0",
+      "architecture": "bitnet",
+      "engine": "rbitnet",
+      "backend": "cpu",
+      "status": "error",
+      "samples": [],
+      "error": "[diagnostic details redacted]",
+      "memory": {
+        "peak_process_tree_rss_bytes": 6512640,
+        "gpu_global_baseline_mib": 1881.0,
+        "gpu_global_peak_mib": 1881.0,
+        "gpu_global_peak_delta_mib": 0
+      }
+    },
+    {
+      "model": "bitnet-b158-2b",
+      "parameters": "2.4B",
+      "quantization": "I2_S / TQ1_0",
+      "architecture": "bitnet",
+      "engine": "llama.cpp",
+      "backend": "gpu",
+      "status": "error",
+      "samples": [],
+      "error": "[diagnostic details redacted]",
+      "memory": {
+        "peak_process_tree_rss_bytes": 127037440,
+        "gpu_global_baseline_mib": 1881.0,
+        "gpu_global_peak_mib": 1916.0,
+        "gpu_global_peak_delta_mib": 35.0
+      }
+    },
+    {
+      "model": "bitnet-b158-2b",
+      "engine": "ollama",
+      "backend": "gpu",
+      "status": "error",
+      "error": "[diagnostic details redacted]",
+      "samples": []
+    },
+    {
+      "model": "bitnet-b158-2b",
+      "parameters": "2.4B",
+      "quantization": "I2_S / TQ1_0",
+      "architecture": "bitnet",
+      "engine": "rbitnet",
+      "backend": "gpu",
+      "status": "error",
+      "samples": [],
+      "error": "[diagnostic details redacted]",
+      "memory": {
+        "peak_process_tree_rss_bytes": 309448704,
+        "gpu_global_baseline_mib": 1916.0,
+        "gpu_global_peak_mib": 2130.0,
+        "gpu_global_peak_delta_mib": 214.0
+      }
+    }
+  ],
+  "finished_utc": "2026-10-08T20:14:44Z"
+}

@@ -1,0 +1,149 @@
+{
+  "source": "llama.cpp",
+  "llama_cpp_error": "[diagnostic details redacted]",
+  "fixtures": [
+    {
+      "prompt": "[redacted]",
+      "actual_prompt_tokens": 64,
+      "id": "warmup",
+      "prompt_tokens": 64,
+      "max_tokens": 8
+    },
+    {
+      "prompt": "[redacted]",
+      "actual_prompt_tokens": 61,
+      "id": "p64-n32-1",
+      "prompt_tokens": 64,
+      "max_tokens": 32,
+      "successive": 1
+    },
+    {
+      "prompt": "[redacted]",
+      "actual_prompt_tokens": 61,
+      "id": "p64-n32-2",
+      "prompt_tokens": 64,
+      "max_tokens": 32,
+      "successive": 2
+    },
+    {
+      "prompt": "[redacted]",
+      "actual_prompt_tokens": 61,
+      "id": "p64-n32-3",
+      "prompt_tokens": 64,
+      "max_tokens": 32,
+      "successive": 3
+    },
+    {
+      "prompt": "[redacted]",
+      "actual_prompt_tokens": 253,
+      "id": "p256-n32-1",
+      "prompt_tokens": 256,
+      "max_tokens": 32,
+      "successive": 1
+    },
+    {
+      "prompt": "[redacted]",
+      "actual_prompt_tokens": 253,
+      "id": "p256-n32-2",
+      "prompt_tokens": 256,
+      "max_tokens": 32,
+      "successive": 2
+    },
+    {
+      "prompt": "[redacted]",
+      "actual_prompt_tokens": 253,
+      "id": "p256-n32-3",
+      "prompt_tokens": 256,
+      "max_tokens": 32,
+      "successive": 3
+    },
+    {
+      "prompt": "[redacted]",
+      "actual_prompt_tokens": 1021,
+      "id": "p1024-n32-1",
+      "prompt_tokens": 1024,
+      "max_tokens": 32,
+      "successive": 1
+    },
+    {
+      "prompt": "[redacted]",
+      "actual_prompt_tokens": 1021,
+      "id": "p1024-n32-2",
+      "prompt_tokens": 1024,
+      "max_tokens": 32,
+      "successive": 2
+    },
+    {
+      "prompt": "[redacted]",
+      "actual_prompt_tokens": 1021,
+      "id": "p1024-n32-3",
+      "prompt_tokens": 1024,
+      "max_tokens": 32,
+      "successive": 3
+    },
+    {
+      "prompt": "[redacted]",
+      "actual_prompt_tokens": 125,
+      "id": "long-1",
+      "prompt_tokens": 128,
+      "max_tokens": 32,
+      "successive": 1
+    },
+    {
+      "prompt": "[redacted]",
+      "actual_prompt_tokens": 381,
+      "id": "long-2",
+      "prompt_tokens": 384,
+      "max_tokens": 32,
+      "successive": 2
+    },
+    {
+      "prompt": "[redacted]",
+      "actual_prompt_tokens": 637,
+      "id": "long-3",
+      "prompt_tokens": 640,
+      "max_tokens": 32,
+      "successive": 3
+    },
+    {
+      "prompt": "[redacted]",
+      "actual_prompt_tokens": 893,
+      "id": "long-4",
+      "prompt_tokens": 896,
+      "max_tokens": 32,
+      "successive": 4
+    },
+    {
+      "prompt": "[redacted]",
+      "actual_prompt_tokens": 1149,
+      "id": "long-5",
+      "prompt_tokens": 1152,
+      "max_tokens": 32,
+      "successive": 5
+    },
+    {
+      "prompt": "[redacted]",
+      "actual_prompt_tokens": 1405,
+      "id": "long-6",
+      "prompt_tokens": 1408,
+      "max_tokens": 32,
+      "successive": 6
+    },
+    {
+      "prompt": "[redacted]",
+      "actual_prompt_tokens": 1661,
+      "id": "long-7",
+      "prompt_tokens": 1664,
+      "max_tokens": 32,
+      "successive": 7
+    },
+    {
+      "prompt": "[redacted]",
+      "actual_prompt_tokens": 1917,
+      "id": "long-8",
+      "prompt_tokens": 1920,
+      "max_tokens": 32,
+      "successive": 8
+    }
+  ]
+}

@@ -1,0 +1,153 @@
+[
+  {
+    "prompt": "[redacted]",
+    "actual_prompt_tokens": 85,
+    "id": "warmup",
+    "prompt_tokens": 64,
+    "max_tokens": 8
+  },
+  {
+    "prompt": "[redacted]",
+    "actual_prompt_tokens": 87,
+    "id": "p64-n32-1",
+    "prompt_tokens": 64,
+    "max_tokens": 32,
+    "successive": 1
+  },
+  {
+    "prompt": "[redacted]",
+    "actual_prompt_tokens": 87,
+    "id": "p64-n32-2",
+    "prompt_tokens": 64,
+    "max_tokens": 32,
+    "successive": 2
+  },
+  {
+    "prompt": "[redacted]",
+    "actual_prompt_tokens": 87,
+    "id": "p64-n32-3",
+    "prompt_tokens": 64,
+    "max_tokens": 32,
+    "successive": 3
+  },
+  {
+    "prompt": "[redacted]",
+    "actual_prompt_tokens": 254,
+    "id": "p256-n32-1",
+    "prompt_tokens": 256,
+    "max_tokens": 32,
+    "successive": 1
+  },
+  {
+    "prompt": "[redacted]",
+    "actual_prompt_tokens": 254,
+    "id": "p256-n32-2",
+    "prompt_tokens": 256,
+    "max_tokens": 32,
+    "successive": 2
+  },
+  {
+    "prompt": "[redacted]",
+    "actual_prompt_tokens": 254,
+    "id": "p256-n32-3",
+    "prompt_tokens": 256,
+    "max_tokens": 32,
+    "successive": 3
+  },
+  {
+    "prompt": "[redacted]",
+    "actual_prompt_tokens": 1022,
+    "id": "p1024-n32-1",
+    "prompt_tokens": 1024,
+    "max_tokens": 32,
+    "successive": 1
+  },
+  {
+    "prompt": "[redacted]",
+    "actual_prompt_tokens": 1022,
+    "id": "p1024-n32-2",
+    "prompt_tokens": 1024,
+    "max_tokens": 32,
+    "successive": 2
+  },
+  {
+    "prompt": "[redacted]",
+    "actual_prompt_tokens": 1022,
+    "id": "p1024-n32-3",
+    "prompt_tokens": 1024,
+    "max_tokens": 32,
+    "successive": 3
+  },
+  {
+    "prompt": "[redacted]",
+    "actual_prompt_tokens": 128,
+    "id": "p128-n128-1",
+    "prompt_tokens": 128,
+    "max_tokens": 128,
+    "successive": 1
+  },
+  {
+    "prompt": "[redacted]",
+    "actual_prompt_tokens": 128,
+    "id": "p128-n128-2",
+    "prompt_tokens": 128,
+    "max_tokens": 128,
+    "successive": 2
+  },
+  {
+    "prompt": "[redacted]",
+    "actual_prompt_tokens": 128,
+    "id": "p128-n128-3",
+    "prompt_tokens": 128,
+    "max_tokens": 128,
+    "successive": 3
+  },
+  {
+    "prompt": "[redacted]",
+    "actual_prompt_tokens": 128,
+    "id": "p128-n512-1",
+    "prompt_tokens": 128,
+    "max_tokens": 512,
+    "successive": 1
+  },
+  {
+    "prompt": "[redacted]",
+    "actual_prompt_tokens": 128,
+    "id": "p128-n512-2",
+    "prompt_tokens": 128,
+    "max_tokens": 512,
+    "successive": 2
+  },
+  {
+    "prompt": "[redacted]",
+    "actual_prompt_tokens": 128,
+    "id": "p128-n512-3",
+    "prompt_tokens": 128,
+    "max_tokens": 512,
+    "successive": 3
+  },
+  {
+    "prompt": "[redacted]",
+    "actual_prompt_tokens": 1022,
+    "id": "p1024-n256-1",
+    "prompt_tokens": 1024,
+    "max_tokens": 256,
+    "successive": 1
+  },
+  {
+    "prompt": "[redacted]",
+    "actual_prompt_tokens": 1022,
+    "id": "p1024-n256-2",
+    "prompt_tokens": 1024,
+    "max_tokens": 256,
+    "successive": 2
+  },
+  {
+    "prompt": "[redacted]",
+    "actual_prompt_tokens": 1022,
+    "id": "p1024-n256-3",
+    "prompt_tokens": 1024,
+    "max_tokens": 256,
+    "successive": 3
+  }
+]
