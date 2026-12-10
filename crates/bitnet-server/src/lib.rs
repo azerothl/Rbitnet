@@ -308,6 +308,21 @@ async fn metrics_handler(State(state): State<AppState>) -> impl IntoResponse {
     let mut text = state.metrics.prometheus_text();
     text.push_str(&bitnet_core::perf::prometheus_text());
     text.push_str(&bitnet_core::memory_budget::prometheus_text());
+    {
+        let engine = state.engine.read().await;
+        if engine.has_gguf() {
+            let profile = engine.execution_profile();
+            text.push_str("# HELP rbitnet_execution_profile_info Selected profile and backend for the active GGUF\n");
+            text.push_str("# TYPE rbitnet_execution_profile_info gauge\n");
+            text.push_str(&format!(
+                "rbitnet_execution_profile_info{{profile=\"{}\",reason=\"{}\",backend=\"{}\",accelerated=\"{}\"}} 1\n",
+                profile.id,
+                profile.reason,
+                engine.backend_kind(),
+                engine.backend_accelerated()
+            ));
+        }
+    }
     if let Some(rss) = process_rss_bytes() {
         text.push_str("# HELP rbitnet_process_rss_bytes Process resident working set in bytes (Linux proc or Windows PSAPI; omitted if unavailable)\n");
         text.push_str("# TYPE rbitnet_process_rss_bytes gauge\n");
