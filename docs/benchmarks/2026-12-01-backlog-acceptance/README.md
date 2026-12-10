@@ -140,6 +140,32 @@ They found an array where the loader expected a Boolean. The array
 contains five `true` entries and one `false` for its six layers. Replacing
 it with a scalar would change the published draft's configuration.
 
+### GGUF asset check, 10 December 2026
+
+The three pinned files matched the SHA-256 values above. Their tokenizer
+model, pre-tokenizer, token IDs, merges, token types, and EOS ID matched.
+The target has 32 blocks, width 2,560 and 248,320 tokens.
+
+The DFlash target layers `[2, 6, 10, 14, 18, 22, 26, 30]` in GGUF
+identify layer inputs. For a hook that captures outputs, use zero-indexed
+blocks `[1, 5, 9, 13, 17, 21, 25, 29]`. The six draft layers use identical
+causal and sliding-window masks `[true, true, true, true, true, false]`.
+The window is 4,096 tokens, the block is 16 tokens, and the mask token
+ID is 248077. `dflash.sample_from_anchor` is false.
+
+The MTP file carries 17 tensors: the token embedding, output norm, and
+one NextN block at index 32. Its projection combines two vectors of
+width 2,560. The block contains its own attention and feed-forward weights.
+
+Run the asset check from the repository root with Python 3.11 or later and
+`gguf` installed. The [JSON report](qwen-speculative-assets.json) records
+the measured file identities and metadata. This check reads the files
+without running generation.
+
+```sh
+python scripts/check_qwen_spec_assets.py --target Qwen3.5-4B-Q4_K_M.gguf --dflash Qwen3.5-4B-DFlash-Q8_0.gguf --mtp-head mtp-Qwen3.5-4B-Q4_0.gguf --hash
+```
+
 ## CUDA host sampler (#206)
 
 The Qwen3.5-2B Q8_0 test uses the full CUDA

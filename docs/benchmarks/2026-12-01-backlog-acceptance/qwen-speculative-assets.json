@@ -1,0 +1,129 @@
+{
+  "target": {
+    "file": "Qwen3.5-4B-Q4_K_M.gguf",
+    "bytes": 3032091584,
+    "sha256": "217002fa8008ef4fc6d548353a3aebef055a96e6ff8e0e2c0953ef8254a89c14"
+  },
+  "target_width": 2560,
+  "target_trunk_blocks": 32,
+  "vocab_size": 248320,
+  "eos_token_id": 248046,
+  "dflash": {
+    "file": "Qwen3.5-4B-DFlash-Q8_0.gguf",
+    "bytes": 685134176,
+    "sha256": "56f48817d527e4539d1bceb5eb2134951ae6fe60ed8e9856b417e390a9f30c5a",
+    "draft_layers": 6,
+    "block_size": 16,
+    "gguf_target_layer_inputs": [
+      2,
+      6,
+      10,
+      14,
+      18,
+      22,
+      26,
+      30
+    ],
+    "target_block_outputs": [
+      1,
+      5,
+      9,
+      13,
+      17,
+      21,
+      25,
+      29
+    ],
+    "causal_by_layer": [
+      true,
+      true,
+      true,
+      true,
+      true,
+      false
+    ],
+    "windowed_by_layer": [
+      true,
+      true,
+      true,
+      true,
+      true,
+      false
+    ],
+    "sliding_window": 4096,
+    "mask_token_id": 248077,
+    "sample_from_anchor": false,
+    "hidden_projection": [
+      20480,
+      2560
+    ]
+  },
+  "mtp": {
+    "file": "mtp-Qwen3.5-4B-Q4_0.gguf",
+    "bytes": 436417984,
+    "sha256": "ed8be990c89a87df4bfa09201707802fb0a59308ce10cda664a820ee352e71df",
+    "nextn_block": 32,
+    "head_tensors": {
+      "output_norm.weight": [
+        2560
+      ],
+      "token_embd.weight": [
+        2560,
+        248320
+      ],
+      "blk.32.attn_k.weight": [
+        2560,
+        1024
+      ],
+      "blk.32.attn_k_norm.weight": [
+        256
+      ],
+      "blk.32.attn_norm.weight": [
+        2560
+      ],
+      "blk.32.attn_output.weight": [
+        4096,
+        2560
+      ],
+      "blk.32.attn_q.weight": [
+        2560,
+        8192
+      ],
+      "blk.32.attn_q_norm.weight": [
+        256
+      ],
+      "blk.32.attn_v.weight": [
+        2560,
+        1024
+      ],
+      "blk.32.ffn_down.weight": [
+        9216,
+        2560
+      ],
+      "blk.32.ffn_gate.weight": [
+        2560,
+        9216
+      ],
+      "blk.32.ffn_up.weight": [
+        2560,
+        9216
+      ],
+      "blk.32.nextn.eh_proj.weight": [
+        5120,
+        2560
+      ],
+      "blk.32.nextn.enorm.weight": [
+        2560
+      ],
+      "blk.32.nextn.hnorm.weight": [
+        2560
+      ],
+      "blk.32.nextn.shared_head_norm.weight": [
+        2560
+      ],
+      "blk.32.post_attention_norm.weight": [
+        2560
+      ]
+    }
+  }
+}
