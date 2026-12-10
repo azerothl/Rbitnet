@@ -55,6 +55,8 @@ pub struct Qwen35Runtime {
     prefix_supported: bool,
     draft: Option<spec_serving::DraftRuntime>,
     context_tier: Option<crate::context_native::Handle>,
+    #[cfg(test)]
+    dflash_taps: Option<Vec<f32>>,
 }
 
 fn must_tensor(archive: &GgufArchive, name: &str) -> Result<GgufTensorInfo> {
@@ -340,6 +342,8 @@ impl Qwen35Runtime {
             prefix_supported,
             draft: None,
             context_tier,
+            #[cfg(test)]
+            dflash_taps: None,
         })
     }
 
@@ -937,6 +941,12 @@ impl Qwen35Runtime {
             for i in 0..cfg.n_embd {
                 x[i] = ffn_residual[i] + moe_delta[i];
             }
+            #[cfg(test)]
+            if let Some(taps) = self.dflash_taps.as_mut() {
+                if dflash_probe::TARGET_BLOCKS.contains(&il) {
+                    taps.extend_from_slice(&x);
+                }
+            }
             if self.trace_layer_timings {
                 let total_ms = layer_t0.map(|t| t.elapsed().as_millis()).unwrap_or(0);
                 let moe_ms = total_ms.saturating_sub(attn_ms);
@@ -991,6 +1001,10 @@ impl Qwen35Runtime {
         Ok(output)
     }
 }
+
+#[cfg(test)]
+#[path = "dflash_probe.rs"]
+mod dflash_probe;
 
 fn seeded_rng(seed: Option<u64>) -> StdRng {
     match seed {
