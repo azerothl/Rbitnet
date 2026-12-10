@@ -265,6 +265,8 @@ RBITNET_CUDA_API unsigned rbitnet_cuda_llama_tensor_gemm_calls(void*);
 /* Configure before first block/capture. Explicit ABI avoids a DLL CRT getenv
  * snapshot diverging from Rust SetEnvironmentVariable on Windows. */
 RBITNET_CUDA_API int rbitnet_cuda_llama_configure_tensor_prefill(void*,unsigned enabled);
+/* Select ordered layer projections for speculative verification before the first block. */
+RBITNET_CUDA_API int rbitnet_cuda_llama_configure_ordered_verify(void*,unsigned enabled);
 RBITNET_CUDA_API unsigned rbitnet_cuda_qwen_split_attention_layers(void*);
 
 /* Diagnostic split-KV oracle runner, using host arrays. The same captured

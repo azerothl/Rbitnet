@@ -187,6 +187,8 @@ pub(super) struct Resident {
     layers: u64,
     graphs: bool,
     split_layers: u64,
+    #[cfg(test)]
+    pub(super) ordered_verify: bool,
     tensor_gemm_calls: Option<unsafe extern "C" fn(*mut c_void) -> u32>,
     snapshots: Option<SnapshotApi>,
     prefixes: crate::native::prefix::PrefixStore<SavedPrefix>,
@@ -407,9 +409,9 @@ impl Resident {
             lib.get::<SplitLayers>(b"rbitnet_cuda_llama_split_attention_layers\0")
                 .map_or(0, |query| query(context as *mut c_void) as u64)
         };
-        type ConfigureTensor = unsafe extern "C" fn(*mut c_void, u32) -> i32;
+        type Configure = unsafe extern "C" fn(*mut c_void, u32) -> i32;
         if let Ok(configure) =
-            unsafe { lib.get::<ConfigureTensor>(b"rbitnet_cuda_llama_configure_tensor_prefill\0") }
+            unsafe { lib.get::<Configure>(b"rbitnet_cuda_llama_configure_tensor_prefill\0") }
         {
             let enabled =
                 u32::from(std::env::var("RBITNET_CUDA_PREFILL_TF32X3").as_deref() == Ok("1"));
@@ -417,6 +419,16 @@ impl Resident {
             if status != 0 {
                 unsafe { destroy(context as *mut c_void) };
                 return None;
+            }
+        }
+        let mut ordered_verify = false;
+        if kv_format == 0 && std::env::var("RBITNET_CUDA_VERIFY_ORDERED").as_deref() == Ok("1") {
+            ordered_verify = unsafe {
+                lib.get::<Configure>(b"rbitnet_cuda_llama_configure_ordered_verify\0")
+                    .is_ok_and(|configure| configure(context as *mut c_void, 1) == 0)
+            };
+            if !ordered_verify {
+                tracing::warn!("ordered CUDA verification unavailable; using the existing kernels");
             }
         }
         let tensor_gemm_calls = unsafe {
@@ -427,6 +439,7 @@ impl Resident {
         tracing::info!(
             graphs = cfg.graphs != 0,
             split_layers,
+            ordered_verify,
             "fully resident Llama CUDA token graph enabled"
         );
         Some(Self {
@@ -445,6 +458,8 @@ impl Resident {
             layers: c.n_layer as u64,
             graphs: cfg.graphs != 0,
             split_layers,
+            #[cfg(test)]
+            ordered_verify,
             snapshots,
             tensor_gemm_calls,
             prefixes: crate::native::prefix::PrefixStore::from_env(),
@@ -981,6 +996,9 @@ mod tests {
         let mut block = Resident::new(&model).expect("resident required");
         let mut serial = Resident::new(&model).expect("resident required");
         assert!(block.supports_verification());
+        if std::env::var("RBITNET_CUDA_VERIFY_ORDERED").as_deref() == Ok("1") {
+            assert!(block.ordered_verify, "ordered verification was not configured");
+        }
         let prefix = [128000, 791, 2735, 374, 264, 1296];
         let inputs = [
             13, 791, 649, 1296, 2735, 596, 128, 42, 293, 10, 31, 400, 128, 81, 237, 13,
