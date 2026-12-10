@@ -674,6 +674,26 @@ impl Qwen35Runtime {
         logits_required: bool,
         greedy: bool,
     ) -> Result<(Vec<f32>, Option<u32>)> {
+        self.forward_with_host_hidden(
+            token,
+            pos,
+            archive,
+            logits_required,
+            greedy,
+            #[cfg(test)]
+            None,
+        )
+    }
+
+    fn forward_with_host_hidden(
+        &mut self,
+        token: u32,
+        pos: usize,
+        archive: &Arc<GgufArchive>,
+        logits_required: bool,
+        greedy: bool,
+        #[cfg(test)] host_hidden: Option<&mut Vec<f32>>,
+    ) -> Result<(Vec<f32>, Option<u32>)> {
         let cfg = &self.cfg;
         let step_t0 = if self.trace_layer_timings {
             Some(Instant::now())
@@ -692,6 +712,12 @@ impl Qwen35Runtime {
 
         let mut x = token_embedding_row(archive, &self.tok_embd, tok, cfg.n_embd, cfg.n_vocab)?;
         if let Some(gpu) = &mut self.gpu_full {
+            #[cfg(test)]
+            if host_hidden.is_some() {
+                return Err(BitNetError::NotImplemented(
+                    "host hidden capture requires the Qwen host path",
+                ));
+            }
             return gpu.run(&x, pos, logits_required, greedy);
         }
 
@@ -873,19 +899,7 @@ impl Qwen35Runtime {
             let h2 = rms_combine(&x, post_name, archive, cfg.norm_eps)?;
 
             let moe_delta = if cfg.n_expert == 0 {
-                let gate = self
-                    .weights
-                    .matvec(&format!("blk.{il}.ffn_gate.weight"), &h2)?;
-                let up = self
-                    .weights
-                    .matvec(&format!("blk.{il}.ffn_up.weight"), &h2)?;
-                let hidden: Vec<f32> = gate
-                    .iter()
-                    .zip(&up)
-                    .map(|(&g, &u)| g / (1.0 + (-g).exp()) * u)
-                    .collect();
-                self.weights
-                    .matvec(&format!("blk.{il}.ffn_down.weight"), &hidden)?
+                dense_ffn(&self.weights, il, &h2)?
             } else {
                 let gate_in = must_tensor(archive, &format!("blk.{il}.ffn_gate_inp.weight"))?;
                 let up = must_tensor(archive, &format!("blk.{il}.ffn_up_exps.weight"))?;
@@ -954,6 +968,10 @@ impl Qwen35Runtime {
             }
         }
 
+        #[cfg(test)]
+        if let Some(hidden) = host_hidden {
+            hidden.clone_from(&x);
+        }
         if !logits_required {
             return Ok((Vec::new(), None));
         }
@@ -991,6 +1009,21 @@ impl Qwen35Runtime {
         Ok(output)
     }
 }
+
+fn dense_ffn(weights: &Weights, layer: usize, input: &[f32]) -> Result<Vec<f32>> {
+    let gate = weights.matvec(&format!("blk.{layer}.ffn_gate.weight"), input)?;
+    let up = weights.matvec(&format!("blk.{layer}.ffn_up.weight"), input)?;
+    let hidden: Vec<f32> = gate
+        .iter()
+        .zip(&up)
+        .map(|(&g, &u)| g / (1.0 + (-g).exp()) * u)
+        .collect();
+    weights.matvec(&format!("blk.{layer}.ffn_down.weight"), &hidden)
+}
+
+#[cfg(test)]
+#[path = "mtp_probe.rs"]
+mod mtp_probe;
 
 fn seeded_rng(seed: Option<u64>) -> StdRng {
     match seed {
