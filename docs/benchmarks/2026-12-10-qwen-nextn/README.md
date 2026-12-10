@@ -19,3 +19,14 @@ cargo test --release --locked -p bitnet-core --lib qwen35::runtime::mtp_probe::r
 The next serving gate is to capture the same hidden rows from resident CUDA, run the head there, and pass the candidates to the existing native Qwen verifier. Greedy IDs, rejection with state restoration, EOS and cancellation must pass before benchmarking HTTP and SSE against the target-only route.
 
 [Reference NextN graph](https://github.com/ggml-org/llama.cpp/blob/103b19e9ffff215509c9066a128dfea86cf68069/src/models/qwen35.cpp#L512-L671)
+
+## Pinned GGUF results on Linux
+
+The [validation job](https://github.com/azerothl/Rbitnet/actions/runs/48644908086/job/149504222827) verified the SHA-256 of both GGUFs and the public tokenizer before the test. The complete sequence of 24 greedy IDs and the finish reason matched the control for each prompt.
+
+| Prompt | Input tokens | Proposals accepted | Rejected rounds | Total target only | Total with NextN |
+|---|---:|---:|---:|---:|---:|
+| sequence | 24 | 18 / 20 | 1 | 17.49 s | 19.13 s |
+| tool inventory | 13 | 14 / 22 | 3 | 14.13 s | 15.10 s |
+
+The serial verifier accepted 32 of 42 proposals and used the target's correction on four rejected rounds. Each mode ran once per prompt in the same process, target only first. The times describe the CPU probe on the hosted runner. They give no throughput qualification for resident CUDA.
