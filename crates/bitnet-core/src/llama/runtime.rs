@@ -33,6 +33,10 @@ use super::cuda_graph::CudaDecodeGraph;
 use super::kv_storage::KvStorage;
 use super::model::LlamaModel;
 
+#[cfg(test)]
+#[path = "speculative_ablation.rs"]
+mod speculative_ablation;
+
 fn llama_block_prefill_enabled() -> bool {
     !matches!(
         std::env::var("RBITNET_LLAMA_BLOCK_PREFILL").as_deref(),
@@ -72,6 +76,8 @@ pub struct LlamaRuntime {
     cuda_graph: CudaDecodeGraph,
     sidecar: Box<dyn KvSidecarClient>,
     last_speculative_attempted: bool,
+    #[cfg(test)]
+    last_resident_token_ids: Vec<u32>,
 }
 
 impl LlamaRuntime {
@@ -192,6 +198,8 @@ impl LlamaRuntime {
             cuda_graph: CudaDecodeGraph::from_env(),
             sidecar,
             last_speculative_attempted: false,
+            #[cfg(test)]
+            last_resident_token_ids: Vec::new(),
         })
     }
 
@@ -758,6 +766,7 @@ impl LlamaRuntime {
             .and_then(|s| s.parse::<usize>().ok())
             .unwrap_or(8)
             .clamp(1, 15);
+        let mut indexed = super::speculative::IndexedLookup::from_env(width);
         let mut finish_reason = crate::timings::GenerationFinishReason::Length;
         while generated.len() < limit as usize {
             if inference_cancelled() {
@@ -783,13 +792,13 @@ impl LlamaRuntime {
                 break;
             }
             let draft_start = Instant::now();
+            let available = remaining.min(resident.remaining_capacity(position).saturating_sub(1));
             let proposals = if cost_guard.permits() {
-                super::speculative::propose(
-                    &history,
-                    width
-                        .min(remaining)
-                        .min(resident.remaining_capacity(position).saturating_sub(1)),
-                )
+                match &mut indexed {
+                    Some(lookup) if cost_guard.calibrated() => lookup.propose(&history, available),
+                    Some(_) => Vec::new(),
+                    None => super::speculative::propose(&history, width.min(available)),
+                }
             } else {
                 Vec::new()
             };
@@ -823,10 +832,17 @@ impl LlamaRuntime {
                     verified.sample(i, &options, prior, &mut rng)
                 });
             let kept = 1 + decision.accepted;
-            cost_guard.verification(verify_ns, kept);
             let rollback = kept < inputs.len();
             if rollback {
                 resident.truncate(position + kept)?;
+            }
+            if let Some(lookup) = &mut indexed {
+                if !lookup.observe(proposals.len(), decision.accepted) {
+                    let cost_ns = draft_ns + verify_start.elapsed().as_nanos() as u64;
+                    cost_guard.verification(cost_ns, kept);
+                }
+            } else {
+                cost_guard.verification(verify_ns, kept);
             }
             position += kept;
             crate::perf::record_speculative(
@@ -868,6 +884,10 @@ impl LlamaRuntime {
             completion_tokens: generated.len() as u32,
             finish_reason,
         };
+        #[cfg(test)]
+        {
+            self.last_resident_token_ids = generated;
+        }
         if let Some(cb) = events {
             emit_text_delta(&text, &mut emitted, true, cb)?;
             cb(StreamEvent::Done(crate::scheduler::InferenceOutput {
@@ -946,6 +966,10 @@ impl LlamaRuntime {
             completion_tokens: generated.len() as u32,
             finish_reason,
         };
+        #[cfg(test)]
+        {
+            self.last_resident_token_ids = generated;
+        }
         if let Some(cb) = events {
             emit_text_delta(&previous, &mut emitted, true, cb)?;
             cb(StreamEvent::Done(crate::scheduler::InferenceOutput {

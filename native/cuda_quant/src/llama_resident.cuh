@@ -140,6 +140,7 @@ struct ResidentLlama {
     size_t attention_scratch_size=0;
     bool split_kv=false;
     bool tf32_prefill=false;
+    bool ordered_verify=false;
     unsigned tensor_gemm_calls=0;
     unsigned filled=0,kv_format=0;size_t kv_layer_bytes=0;unsigned *kv_invalid=nullptr;bool kv_poisoned=false;
     cudaStream_t stream=nullptr;
@@ -361,6 +362,12 @@ int rbitnet_cuda_llama_configure_tensor_prefill(void *p,unsigned enabled) {
     }
     r->tf32_prefill=wanted;return 0;
 }
+int rbitnet_cuda_llama_configure_ordered_verify(void *p,unsigned enabled) {
+    auto *r=static_cast<ResidentLlama*>(p);
+    if(!r || enabled>1 || r->block || r->filled)return 1;
+    r->ordered_verify=enabled!=0;
+    return 0;
+}
 static int llama_prefill_impl(void *context,const float *embeddings,unsigned pos,unsigned count,
     unsigned mode,float *logits,unsigned *token,bool all) {
     auto *r=static_cast<ResidentLlama*>(context);
@@ -386,15 +393,17 @@ static int llama_prefill_impl(void *context,const float *embeddings,unsigned pos
     if(cudaMemcpyAsync(p[0],embeddings,size_t(count)*c.embd*sizeof(float),cudaMemcpyHostToDevice,r->stream)!=cudaSuccess
         || cudaMemcpyAsync(r->position,&pos,sizeof(pos),cudaMemcpyHostToDevice,r->stream)!=cudaSuccess)return 4;
     unsigned tensor_calls=0;
+    const bool ordered_layers=all && count>1 && r->ordered_verify;
     auto uses_tensor=[&](const RbitnetLlamaMatrix &m) {return use_tf32_prefill(m.cols,m.rows,count,r->tf32_prefill);};
-    for(const auto &layer:r->layers)for(const auto &m:{layer.q,layer.k,layer.v,layer.out,layer.gate,layer.up,layer.down})tensor_calls+=!r->kv_format && uses_tensor(m);
+    if(!r->kv_format && !ordered_layers)
+        for(const auto &layer:r->layers)for(const auto &m:{layer.q,layer.k,layer.v,layer.out,layer.gate,layer.up,layer.down})tensor_calls+=uses_tensor(m);
     if(mode && all)tensor_calls+=!r->kv_format && uses_tensor(r->output);
     bool use_graph=all && r->use_graphs;
     if(!use_graph || !r->verify_executable[mode-1][count]) {
     if(use_graph && cudaStreamBeginCapture(r->stream,cudaStreamCaptureModeThreadLocal)!=cudaSuccess)return 9;
-    auto matrix=[&](const RbitnetLlamaMatrix &m,const float *x,float *y) {
+    auto matrix=[&](const RbitnetLlamaMatrix &m,const float *x,float *y,bool layer=true) {
         QuantKind kind;resident_kind(m.type,kind);
-        if(r->kv_format)launch_ordered_gemm(kind,static_cast<const uint8_t*>(m.weights),m.row_bytes,x,m.cols,m.rows,count,y,r->stream,0);
+        if(r->kv_format || (layer && ordered_layers))launch_ordered_gemm(kind,static_cast<const uint8_t*>(m.weights),m.row_bytes,x,m.cols,m.rows,count,y,r->stream,0);
         else launch_prefill_gemm(kind,m.weights,m.row_bytes,x,m.cols,m.rows,count,y,r->stream,uses_tensor(m));
     };
     size_t layer_stride=size_t(stride)*c.capacity;
@@ -423,7 +432,7 @@ static int llama_prefill_impl(void *context,const float *embeddings,unsigned pos
     if(mode) {
         if(all) {
             resident_norm<<<count,256,0,r->stream>>>(p[0],r->out_norm,c.epsilon,c.embd,p[1]);
-            matrix(r->output,p[1],r->block->verify_logits);
+            matrix(r->output,p[1],r->block->verify_logits,false);
         } else {
             resident_norm<<<1,256,0,r->stream>>>(p[0]+size_t(count-1)*c.embd,r->out_norm,c.epsilon,c.embd,r->h);
             r->matrix(r->output,r->h,r->logits);
