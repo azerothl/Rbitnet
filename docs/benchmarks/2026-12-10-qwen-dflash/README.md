@@ -13,7 +13,7 @@ python scripts/qwen_dflash_block_oracle.py \
   --features target-taps.npy --anchor-id 42 --logits proposals.npy
 ```
 
-The script requires NumPy and `gguf`. Analytical smoke tests covered the causal and bidirectional attention masks, grouped heads, temporal RoPE and RMS normalization. An end-to-end CLI smoke test with small synthetic GGUFs also checked the exact proposal IDs, tied-head logits and tap order. The full-size checkpoint forward still needs verification. A GPU comparison must use identical real target taps and the actual anchor on both paths.
+The script requires NumPy and `gguf`. Analytical smoke tests covered the causal and bidirectional attention masks, grouped heads, temporal RoPE and RMS normalization. An end-to-end CLI smoke test with small synthetic GGUFs also checked the exact proposal IDs, tied-head logits and tap order. The full-size checkpoint forward was verified with native target activations as described below. A GPU comparison must use identical real target taps and the actual anchor on both paths.
 
 ## Resident CUDA integration
 
@@ -36,3 +36,7 @@ $env:RBITNET_TEST_DFLASH_DIR = 'target/dflash-taps'
 $env:RBITNET_MAX_SEQ = '256'
 cargo test --release --locked -p bitnet-core --lib qwen35::runtime::dflash_probe::capture_dflash_target_features -- --ignored --nocapture
 ~~~
+
+## Pinned GGUF results on Linux
+
+The [validation job](https://github.com/azerothl/Rbitnet/actions/runs/48645412161/job/149506029961) verified the SHA-256 of both GGUFs and the public tokenizer. The CPU target captured eight features per position for a 18-token prompt. The oracle ran the complete 16-position block and produced 15 finite-logit proposals. The first 3 matched the target's next IDs before the first difference, comparing up to 8 proposals. This uses one prompt and gives no estimate of production acceptance or throughput.

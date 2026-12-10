@@ -25,6 +25,10 @@ use super::recurrent::{first_recurrent_gate_out_dim, recurrent_forward, Recurren
 use crate::native::prefix::{self, PrefixStore};
 use crate::native::weights::Weights;
 
+#[cfg(test)]
+#[path = "dflash_probe.rs"]
+mod dflash_probe;
+
 struct SavedPrefix {
     attention: Option<super::attention::AttnPrefix>,
     device_attention: Vec<Option<crate::native::qwen_full::SavedAttention>>,
@@ -1001,10 +1005,6 @@ impl Qwen35Runtime {
         Ok(output)
     }
 }
-
-#[cfg(test)]
-#[path = "dflash_probe.rs"]
-mod dflash_probe;
 
 fn seeded_rng(seed: Option<u64>) -> StdRng {
     match seed {
