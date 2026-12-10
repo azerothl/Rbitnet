@@ -1,0 +1,189 @@
+#!/usr/bin/env python3
+"""Run a cold-prefix CUDA Llama comparison and optional Nsight captures."""
+
+import argparse
+import hashlib
+import json
+import math
+import os
+import socket
+import statistics
+import subprocess
+import time
+from pathlib import Path
+
+from benchmark_engines import Server, http, save_report, sha256
+
+
+MODES = {
+    "llama.cpp": {},
+    "serial": {"RBITNET_CUDA_PREFILL": "0", "RBITNET_CUDA_PREFILL_TF32X3": "0"},
+    "simt": {"RBITNET_CUDA_PREFILL": "1", "RBITNET_CUDA_PREFILL_TF32X3": "0"},
+    "tensor": {"RBITNET_CUDA_PREFILL": "1", "RBITNET_CUDA_PREFILL_TF32X3": "1"},
+    "auto": {"RBITNET_CUDA_PREFILL": "auto"},
+    "ollama": {},
+}
+
+
+def open_port():
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
+def fixture(base, length, index):
+    prefix = (f"<|start_header_id|>system<|end_header_id|>\n\nReference {index}. "
+              "These are optional setting notes:")
+    suffix = ("<|eot_id|><|start_header_id|>user<|end_header_id|>\n\n"
+              "Write a detailed story of at least 300 words about a robot exploring a forest. "
+              "Start the story immediately.<|eot_id|><|start_header_id|>assistant<|end_header_id|>\n\n")
+    padding = max(length - 40, 0)
+    for _ in range(8):
+        prompt = prefix + " technical" * padding + suffix
+        ids = http(base + "/tokenize", {"content": prompt, "add_special": True})["tokens"]
+        if len(ids) == length:
+            return {"prompt": prompt, "token_ids": ids}
+        padding += length - len(ids)
+    raise RuntimeError(f"Could not calibrate a {length}-token prompt")
+
+
+def summarize(rows, ttft):
+    def p95(values):
+        return sorted(values)[math.ceil(len(values) * 0.95) - 1]
+
+    return {
+        "prefill_ms_p50": statistics.median(r["prefill_ms"] for r in rows),
+        "decode_tps_p50": statistics.median(r["decode_tokens_per_second"] for r in rows),
+        "wall_ms_p50": statistics.median(r["wall_ms"] for r in rows),
+        "wall_ms_p95": p95([r["wall_ms"] for r in rows]),
+        "ttft_ms_p50": statistics.median(ttft),
+        "ttft_ms_p95": p95(ttft),
+    }
+
+
+def measure(server, fixtures, repetitions):
+    server.request(fixtures[0], 64)
+    rows = []
+    first_content = []
+    for i in range(repetitions):
+        if server.engine == "ollama":
+            server.unload_and_preload()
+        row = server.request(fixtures[1 + i], 64)
+        if not row["prompt_count_matches"] or row["completion_tokens"] != 64:
+            raise RuntimeError(f"Unaligned request: {row['prompt_tokens']} input and {row['completion_tokens']} output")
+        text = row.pop("text")
+        row["text_sha256"] = hashlib.sha256(text.encode()).hexdigest()
+        row.pop("thinking", None)
+        rows.append(row)
+        if server.engine == "ollama":
+            server.unload_and_preload()
+        stream = server.request(fixtures[1 + i], 64, stream=True)
+        if stream["first_content_ms"] is None:
+            raise RuntimeError("The SSE response contained no text")
+        first_content.append(stream["first_content_ms"])
+        row["sse_text_matches"] = stream["text"] == text
+    return {"summary": summarize(rows, first_content), "requests": rows, "ttft_ms": first_content}
+
+
+def capture(args, model, config, mode, request, output):
+    env = {k: v for k, v in os.environ.items() if not k.startswith("RBITNET_")}
+    base = f"http://127.0.0.1:{config['port']}"
+    env.update(RBITNET_MODEL=model["gguf"], RBITNET_TOKENIZER=model["tokenizer"],
+               RBITNET_BACKEND="cuda", RBITNET_BIND=base.removeprefix("http://"),
+               RBITNET_CHAT_TEMPLATE="{user}", RBITNET_LLAMA_ENCODE_ADD_SPECIAL="1",
+               RBITNET_CUDA_QUANT_LIB=config["cuda_quant_library"], RBITNET_MAX_SEQ=str(config["context"]),
+               RBITNET_MAX_CONCURRENT="1", RBITNET_PREFIX_KV="0", **MODES[mode])
+    name = output / f"{model['id']}-{mode}"
+    started = time.monotonic()
+    with name.with_suffix(".log").open("w", encoding="utf-8") as log:
+        process = subprocess.Popen([str(args.nsys), "profile", "--trace=cuda", "--sample=none",
+                                    "--cuda-graph-trace=node", "--delay=5", "--duration=18",
+                                    "--force-overwrite=true", "-o", str(name), config["rbitnet"], "serve"],
+                                   env=env, stdout=log, stderr=subprocess.STDOUT)
+        try:
+            while time.monotonic() - started < 17:
+                if process.poll() is not None:
+                    raise RuntimeError(f"Nsight exited before capture, see {name.with_suffix('.log')}")
+                try:
+                    if http(base + "/v1/models", timeout=1)["data"]:
+                        break
+                except (RuntimeError, OSError):
+                    pass
+                time.sleep(0.25)
+            else:
+                raise RuntimeError("Profile server did not start")
+            time.sleep(max(0, 5.7 - (time.monotonic() - started)))
+            row = Server(config, model, "rbitnet", "gpu", output).request(request, 1)
+            if not row["prompt_count_matches"]:
+                raise RuntimeError("Profile request uses a different token count")
+            if process.wait(timeout=45) != 0:
+                raise RuntimeError(f"Nsight capture failed, see {name.with_suffix('.log')}")
+        finally:
+            if process.poll() is None:
+                process.terminate()
+                process.wait(timeout=10)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--manifest", required=True, type=Path)
+    parser.add_argument("--output", required=True, type=Path)
+    parser.add_argument("--repeats", type=int, default=20)
+    parser.add_argument("--serial-repeats", type=int, help="Use a smaller sample for the slow serial control")
+    parser.add_argument("--ollama-repeats", type=int, default=3)
+    parser.add_argument("--nsys", type=Path)
+    parser.add_argument("--profile-modes", nargs="+", choices=("serial", "simt", "tensor", "auto"),
+                        default=["serial", "simt", "tensor"])
+    parser.add_argument("--modes", nargs="+", choices=MODES,
+                        default=["llama.cpp", "serial", "simt", "tensor", "ollama"])
+    parser.add_argument("--models", nargs="+", help="Limit the run to these manifest model IDs")
+    parser.add_argument("--lengths", nargs="+", type=int, default=[64, 633, 1024])
+    args = parser.parse_args()
+    repeats = {"ollama": args.ollama_repeats, "serial": args.serial_repeats or args.repeats}
+    if min(args.repeats, *repeats.values(), *args.lengths) < 1:
+        parser.error("Token lengths and repetition counts must be positive")
+    config = json.loads(args.manifest.read_text(encoding="utf-8-sig"))
+    config.setdefault("port", open_port())
+    config.setdefault("context", 2048)
+    args.output.mkdir(parents=True, exist_ok=True)
+    report = {"context": config["context"], "environment": config.get("environment", {}), "models": [], "rows": []}
+    for model in config["models"]:
+        if args.models and model["id"] not in args.models:
+            continue
+        report["models"].append({"id": model["id"], "sha256": sha256(model["gguf"]),
+                                 "tokenizer_sha256": sha256(model["tokenizer"])})
+        ref = Server(config, model, "llama.cpp", "gpu", args.output)
+        try:
+            ref.start()
+            count = max(args.repeats, *repeats.values()) + 1
+            requests = {n: [fixture(ref.base, n, i) for i in range(count)] for n in args.lengths}
+        finally:
+            ref.close()
+        for mode in args.modes:
+            engine = mode if mode in ("llama.cpp", "ollama") else "rbitnet"
+            options = dict(config, rbitnet_env={**config.get("rbitnet_env", {}), **MODES[mode],
+                                                "RBITNET_MAX_SEQ": str(config["context"])})
+            server = Server(options, model, engine, "gpu", args.output)
+            server.log_path = args.output / f"{model['id']}-{mode}.log"
+            row = {"model": model["id"], "mode": mode, "cases": {}}
+            try:
+                server.start()
+                for n, cases in requests.items():
+                    result = measure(server, cases, repeats.get(mode, args.repeats))
+                    row["cases"][n] = result
+                    print(model["id"], mode, n, result["summary"], flush=True)
+                if engine == "rbitnet":
+                    row["metrics"] = server.metrics()
+            finally:
+                row["memory"] = server.close()
+                report["rows"].append(row)
+                save_report(args.output / "measurements.json", report)
+        if args.nsys:
+            trace_dir = args.output / "traces"
+            trace_dir.mkdir(exist_ok=True)
+            for mode in args.profile_modes:
+                capture(args, model, config, mode, requests[max(requests)][0], trace_dir)
+
+
+if __name__ == "__main__":
+    main()

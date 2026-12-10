@@ -1,0 +1,54 @@
+name: Windows CUDA candidate
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/windows-cuda-candidate.yml
+      - scripts/build_cuda_quant.ps1
+      - scripts/package_windows_cuda.ps1
+      - scripts/smoke_windows_cuda.ps1
+      - native/cuda_quant/**
+      - crates/bitnet-core/src/ggml/quant_dot.rs
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  candidate:
+    runs-on: windows-2022
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: windows-cuda-candidate
+      - name: Install CUDA 13.3 build components
+        shell: pwsh
+        run: |
+          $installer = Join-Path $env:RUNNER_TEMP 'cuda-13.3-network.exe'
+          Invoke-WebRequest -Uri 'https://developer.download.nvidia.com/compute/cuda/13.3.0/network_installers/cuda_13.3.0_windows_network.exe' -OutFile $installer
+          $signature = Get-AuthenticodeSignature -LiteralPath $installer
+          if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'CN=NVIDIA Corporation') {
+            throw 'Unexpected CUDA installer signature'
+          }
+          $process = Start-Process -FilePath $installer -WindowStyle Hidden -Wait -PassThru `
+            -ArgumentList '-s','nvcc_13.3','nvvm_13.3','crt_13.3','cudart_13.3','cublas_13.3','cublas_dev_13.3'
+          if ($process.ExitCode -notin @(0,3010)) { throw "CUDA installer returned $($process.ExitCode)" }
+          $toolkit = Join-Path $env:ProgramFiles 'NVIDIA GPU Computing Toolkit/CUDA/v13.3'
+          if (-not (Test-Path -LiteralPath (Join-Path $toolkit 'bin/nvcc.exe'))) { throw 'nvcc is missing' }
+          "CUDA_PATH=$toolkit" >> $env:GITHUB_ENV
+      - name: Build release executables
+        run: cargo build --release --locked -p rbitnet-cli -p bitnet-server -p rbitnet-runner -p rbitnet-proxy
+      - name: Build and verify the CUDA candidate
+        shell: pwsh
+        run: |
+          $archive = 'target/rbitnet-windows-x86_64-cuda.zip'
+          ./scripts/package_windows_cuda.ps1 -BinaryDir target/release -Output $archive
+          ./scripts/smoke_windows_cuda.ps1 -Archive $archive
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rbitnet-windows-x86_64-cuda-candidate
+          path: target/rbitnet-windows-x86_64-cuda.zip
+          if-no-files-found: error

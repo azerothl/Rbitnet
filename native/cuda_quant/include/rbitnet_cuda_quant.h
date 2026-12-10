@@ -22,6 +22,9 @@
 extern "C" {
 #endif
 
+/* Package ABI. Bump when bundled server and library must be upgraded together. */
+RBITNET_CUDA_API unsigned rbitnet_cuda_quant_abi_version(void);
+
 /* Optional unified model-managed allocation ledger. The limit covers Rust-owned
  * weights and every native KV/activation/snapshot/scratch allocation. It excludes
  * CUDA driver/module/graph internals. Configure only a single current device;
