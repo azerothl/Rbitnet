@@ -1,5 +1,82 @@
 //! Opt-in actual GLM-4.7-Flash sequences, separate from synthetic numerical oracles.
 #[test]
+fn opt_in_real_mla_mixed_expert_projections_preserve_router_reduction() {
+    use super::*;
+    use crate::backend::CudaRuntime;
+    use crate::native::expert_cache::ExpertCache;
+
+    if std::env::var("RBITNET_MLA_OVERLAP_TEST").as_deref() != Ok("1") {
+        return;
+    }
+    let gguf = std::env::var("RBITNET_MLA_TEST_GGUF").expect("real GLM GGUF required");
+    let archive = Arc::new(GgufArchive::mmap_path(Path::new(&gguf)).unwrap());
+    let tmp = tempfile::tempdir().unwrap();
+    let tokenizer = tmp.path().join("tokenizer.json");
+    // This test uses forced activations and expert selections, without tokenization.
+    tokenizers::Tokenizer::new(tokenizers::models::wordlevel::WordLevel::default())
+        .save(&tokenizer, false)
+        .unwrap();
+    let runtime = Runtime::load(
+        Arc::clone(&archive),
+        &tokenizer,
+        BackendKind::Cpu,
+        Family::Mla,
+    )
+    .unwrap();
+    let rt = CudaRuntime::try_load().expect("CUDA required");
+    assert_eq!(runtime.cfg.used, 4, "fixture requires four routed experts");
+    let layer = runtime.cfg.dense_layers;
+    // Different IDs and distinct weights make slot-to-weight errors observable.
+    let ids = [9, 2, 12, 4];
+    let scales = [0.41, 0.13, 0.32, 0.14];
+    let input: Vec<_> = (0..runtime.cfg.embd)
+        .map(|column| ((column * 13 + 19) % 101) as f32 / 50.0 - 1.0)
+        .collect();
+    let expected = runtime
+        .routed_ffn_cpu(layer, &input, &ids, &scales)
+        .unwrap();
+    assert!(expected.iter().any(|value| value.abs() > 0.01));
+
+    let mut worst = 0.0f32;
+    for ready in [0b0000usize, 0b0101, 0b1010, 0b1111] {
+        let mut cache = ExpertCache::new(Arc::clone(&archive), Arc::clone(&rt), 64 * 1024 * 1024);
+        for (slot, &expert) in ids.iter().enumerate() {
+            if ready & (1 << slot) != 0 {
+                assert!(cache.acquire(layer, expert).unwrap().is_some());
+            }
+        }
+        let before = crate::perf::snapshot();
+        let groups = cache.ready_groups(layer, &ids);
+        for (slot, group) in groups.iter().enumerate() {
+            assert_eq!(group.is_some(), ready & (1 << slot) != 0);
+        }
+        let got = runtime
+            .overlap_mla_experts(layer, &input, &ids, &scales, &groups)
+            .unwrap()
+            .expect("resident expert device projection ABI required");
+        let after = crate::perf::snapshot();
+        assert_eq!(
+            before.expert_cache_upload_bytes,
+            after.expert_cache_upload_bytes
+        );
+        assert_eq!(before.expert_cache_misses, after.expert_cache_misses);
+        assert_eq!(got.len(), expected.len());
+        for (index, (&actual, &reference)) in got.iter().zip(&expected).enumerate() {
+            let error = (actual - reference).abs();
+            worst = worst.max(error);
+            if ready == 0 {
+                assert_eq!(actual.to_bits(), reference.to_bits(), "CPU slot {index}");
+            }
+            assert!(
+                error < 5e-5 * (1.0 + reference.abs()),
+                "mask {ready:04b} output {index}: {actual} vs {reference}"
+            );
+        }
+    }
+    eprintln!("GLM routed FFN tested 4 placement masks; worst absolute delta {worst:.3e}");
+}
+
+#[test]
 fn opt_in_mla_full_real_teacher_forcing_greedy_seed_penalty_and_reset() {
     use super::*;
     if std::env::var("RBITNET_MLA_FULL_TEST").as_deref() != Ok("1") {
