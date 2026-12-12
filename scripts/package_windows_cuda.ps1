@@ -1,4 +1,4 @@
-# Build a portable Windows x64 CUDA candidate from release binaries and CUDA 13.3.
+# Build a portable Windows x64 CUDA archive from release binaries and CUDA 13.3.
 param(
     [Parameter(Mandatory)][string]$BinaryDir,
     [Parameter(Mandatory)][string]$Output,
@@ -29,6 +29,7 @@ $files = [ordered]@{
     'rbitnet-proxy.exe' = Join-Path $bin 'rbitnet-proxy.exe'
     'compatible_models.json' = Join-Path $root 'data/compatible_models.json'
     'CUDA.md' = Join-Path $root 'docs/WINDOWS_CUDA.md'
+    'LICENSE' = Join-Path $root 'LICENSE'
     'cuda/rbitnet_cuda_quant64.dll' = Join-Path $build 'rbitnet_cuda_quant64.dll'
     'cuda/cublas64_13.dll' = Join-Path $runtime 'cublas64_13.dll'
     'cuda/cublasLt64_13.dll' = Join-Path $runtime 'cublasLt64_13.dll'
