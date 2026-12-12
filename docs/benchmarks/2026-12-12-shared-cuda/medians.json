@@ -1,0 +1,50 @@
+{
+  "baseline": {
+    "n": 6,
+    "prefill_ms": 1666.5,
+    "decode_ms": 560.0,
+    "wall_ms": 2236.738500010688,
+    "decode_tokens_per_second": 114.28717203025549,
+    "pp_tps": 307.2307230723072
+  },
+  "reuse": {
+    "n": 3,
+    "prefill_ms": 1118.0,
+    "decode_ms": 558.0,
+    "wall_ms": 1682.4695999966934,
+    "decode_tokens_per_second": 114.69534050179212,
+    "pp_tps": 457.9606440071556
+  },
+  "combined": {
+    "n": 6,
+    "prefill_ms": 741.0,
+    "decode_ms": 525.5,
+    "wall_ms": 1272.2334999707527,
+    "decode_tokens_per_second": 121.78888285352164,
+    "pp_tps": 690.9581646423752
+  },
+  "llama.cpp": {
+    "n": 6,
+    "prefill_ms": 70.50200000000001,
+    "decode_ms": 350.3455,
+    "wall_ms": 433.9644499705173,
+    "decode_tokens_per_second": 182.68745313684073,
+    "pp_tps": 7262.205327508438
+  },
+  "ollama": {
+    "n": 3,
+    "prefill_ms": 72.288,
+    "decode_ms": 315.187,
+    "wall_ms": 415.4453999362886,
+    "decode_tokens_per_second": 203.05405997074752,
+    "pp_tps": 7082.779991146525
+  },
+  "ollama_unprimed": {
+    "n": 3,
+    "prefill_ms": 286.182,
+    "decode_ms": 324.497,
+    "wall_ms": 632.5970999896526,
+    "decode_tokens_per_second": 197.22832568559954,
+    "pp_tps": 1789.0712902977825
+  }
+}

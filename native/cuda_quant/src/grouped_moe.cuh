@@ -2,10 +2,11 @@
 // Group (token, selected-slot) work by expert, without changing
 // router IDs, probabilities, dot ordering or the final selected-slot reduction.
 // Include after moe_resident.cuh. Workspaces are allocated before inference.
+#include <cstdlib>
 #include <limits>
 #include <memory>
 namespace {
-struct MoeGroupChunk { unsigned expert,count,item[4]; };
+struct MoeGroupChunk { unsigned expert,count,item[8]; };
 
 __global__ void moe_group_worklist(const unsigned *ids,unsigned items,unsigned experts,
     MoeGroupChunk *chunks,unsigned *chunk_count) {
@@ -23,6 +24,99 @@ __global__ void moe_group_worklist(const unsigned *ids,unsigned items,unsigned e
         if(local)count++;
     }
     *chunk_count=count;
+}
+
+// Shared by fixed-bank GPT and MLA block prefill. Keep both the expert
+// order and the original token/slot order deterministic for partial chunks.
+constexpr unsigned moe_max_experts = 128;
+constexpr unsigned moe_max_tokens = 512;
+constexpr unsigned moe_max_selected = 16;
+
+bool moe_reuse_enabled() {
+    if (ordered_tile_enabled()) return true;
+    static const bool enabled = [] {
+        const char *flag = std::getenv("RBITNET_CUDA_MOE_REUSE");
+        return flag && std::strcmp(flag, "1") == 0;
+    }();
+    return enabled;
+}
+
+template<unsigned Width>
+__global__ void moe_group_parallel_worklist(const unsigned *ids, unsigned items, unsigned experts,
+    MoeGroupChunk *chunks, unsigned *chunk_count) {
+    extern __shared__ unsigned selected[];
+    __shared__ unsigned offsets[moe_max_experts];
+    const unsigned expert = threadIdx.x;
+    for (unsigned i = expert; i < items; i += blockDim.x) selected[i] = ids[i];
+    __syncthreads();
+
+    unsigned count = 0;
+    if (expert < experts) {
+        for (unsigned i = 0; i < items; ++i) count += selected[i] == expert;
+        offsets[expert] = (count + Width - 1) / Width;
+    }
+    __syncthreads();
+    if (expert == 0) {
+        unsigned offset = 0;
+        for (unsigned e = 0; e < experts; ++e) {
+            const unsigned n = offsets[e];
+            offsets[e] = offset;
+            offset += n;
+        }
+        *chunk_count = offset;
+    }
+    __syncthreads();
+    if (!count) return;
+    unsigned start = offsets[expert], rank = 0;
+    for (unsigned i = 0; i < items; ++i) {
+        if (selected[i] != expert) continue;
+        auto &chunk = chunks[start + rank / Width];
+        if (rank % Width == 0) {
+            chunk.expert = expert;
+            chunk.count = min(Width, count - rank);
+        }
+        chunk.item[rank % Width] = i;
+        ++rank;
+    }
+}
+
+// One warp decodes a weight row once for up to four assignments. For the
+// down projection each assignment has its own input, even for the same token.
+template<QuantKind Kind, unsigned N>
+__device__ __forceinline__ void moe_group_row(const uint8_t *weights, const float *input,
+    unsigned cols, unsigned rows, unsigned used, bool independent, const MoeGroupChunk &chunk,
+    unsigned row, float *output) {
+    const float *inputs[N];
+    float sum[N] = {};
+    #pragma unroll
+    for (unsigned t = 0; t < N; ++t) {
+        const unsigned item = chunk.item[min(t, chunk.count - 1)];
+        const unsigned source = independent ? item : item / used;
+        inputs[t] = input + size_t(source) * cols;
+    }
+    quant_row_dots<Kind, N>(weights, inputs, cols, sum);
+    if ((threadIdx.x & 31) == 0) {
+        #pragma unroll
+        for (unsigned t = 0; t < N; ++t) {
+            if (t < chunk.count) output[size_t(chunk.item[t]) * rows + row] = sum[t];
+        }
+    }
+}
+
+template<QuantKind Kind>
+__global__ void moe_group_reused_matrix(const uint8_t *weights, size_t row_bytes,
+    const float *input, unsigned cols, unsigned rows, unsigned used, bool independent,
+    const MoeGroupChunk *chunks, const unsigned *chunk_count, float *output) {
+    const unsigned row = blockIdx.x * 8 + threadIdx.x / 32;
+    if (blockIdx.y >= *chunk_count || row >= rows) return;
+    const auto &chunk = chunks[blockIdx.y];
+    const auto *w = weights + (size_t(chunk.expert) * rows + row) * row_bytes;
+    if (chunk.count == 1)
+        moe_group_row<Kind, 1>(w, input, cols, rows, used, independent, chunk, row, output);
+    else if (chunk.count == 2)
+        moe_group_row<Kind, 2>(w, input, cols, rows, used, independent, chunk, row, output);
+    else
+        moe_group_row<Kind, 4>(w, input, cols, rows, used, independent, chunk, row, output);
 }
 
 template<QuantKind kind>
@@ -96,8 +190,19 @@ __global__ void moe_group_mxfp4_matrix(const uint8_t *weights,size_t row_bytes,
 
 void launch_moe_group_matrix(const RbitnetLlamaMatrix &matrix,unsigned experts,
     const float *input,unsigned used,bool independent,const MoeGroupChunk *chunks,
-    const unsigned *chunk_count,unsigned max_chunks,float *output,cudaStream_t stream,unsigned tile) {
+    const unsigned *chunk_count,unsigned max_chunks,float *output,cudaStream_t stream,unsigned tile,bool reuse) {
     QuantKind kind;resident_kind(matrix.type,kind);const unsigned rows=matrix.rows/experts;
+    if (reuse) {
+        const dim3 grid((rows + 7) / 8, max_chunks);
+#define MOE_REUSE(K) case QuantKind::K: moe_group_reused_matrix<QuantKind::K><<<grid,256,0,stream>>>( \
+    static_cast<const uint8_t*>(matrix.weights),matrix.row_bytes,input,matrix.cols,rows,used, \
+    independent,chunks,chunk_count,output);return
+        switch (kind) {
+            MOE_REUSE(MXFP4); MOE_REUSE(Q4_K); MOE_REUSE(Q5_K); MOE_REUSE(Q6_K); MOE_REUSE(Q8_0);
+            default: break;
+        }
+#undef MOE_REUSE
+    }
     if(kind==QuantKind::MXFP4 && tile) {
         dim3 grid((rows+3)/4,max_chunks);
         moe_group_mxfp4_matrix<<<grid,512,0,stream>>>(static_cast<const uint8_t*>(matrix.weights),
@@ -122,6 +227,8 @@ __global__ void moe_group_combine(const float *values,const float *bias,const un
     output[size_t(token)*rows+row]=sum;
 }
 
+#include "moe_mxfp4_tile.cuh"
+
 struct MoeGroupedWorkspace {
     ResidentMoe *source=nullptr;
     cudaStream_t last_stream=nullptr;
@@ -141,8 +248,8 @@ struct MoeGroupedWorkspace {
         return true;
     }
     bool init(ResidentMoe *moe,unsigned count) {
-        if(!moe || moe->dynamic || !count || count>32 || !moe->cfg.used
-            || moe->cfg.used>16 || !moe->cfg.experts || moe->cfg.experts>128)return false;
+        if(!moe || moe->dynamic || !count || count>moe_max_tokens || !moe->cfg.used
+            || moe->cfg.used>moe_max_selected || !moe->cfg.experts || moe->cfg.experts>moe_max_experts)return false;
         source=moe;last_stream=moe->stream;capacity=count;max_items=count*moe->cfg.used;
         return alloc(g,size_t(max_items)*moe->cfg.ffn)
             && alloc(u,size_t(max_items)*moe->cfg.ffn)
@@ -152,16 +259,35 @@ struct MoeGroupedWorkspace {
     // Caller retains input/ID/probability/output device buffers and borrowed
     // fixed expert bank until the encompassing stream has completed.
     bool enqueue(const float *input,const unsigned *ids,const float *probabilities,
-        float *output,unsigned count,unsigned tile) {
+        float *output,unsigned count,unsigned tile,bool reuse=moe_reuse_enabled()) {
         if(!source || !input || !ids || !probabilities || !output || !count || count>capacity || tile>1)return false;
         const auto &c=source->cfg;const unsigned items=count*c.used;const auto stream=source->stream;
         last_stream=stream;
-        moe_group_worklist<<<1,1,0,stream>>>(ids,items,c.experts,chunks,chunk_count);
-        launch_moe_group_matrix(source->gate,c.experts,input,c.used,false,chunks,chunk_count,items,g,stream,tile);
-        launch_moe_group_matrix(source->up,c.experts,input,c.used,false,chunks,chunk_count,items,u,stream,tile);
-        // Original elementwise arithmetic and bias lookup, flattened items.
-        moe_activate<<<(c.ffn*items+255)/256,256,0,stream>>>(g,u,source->gb,source->ub,ids,c.ffn,items,c.oai!=0);
-        launch_moe_group_matrix(source->down,c.experts,g,c.used,true,chunks,chunk_count,items,d,stream,tile);
+        reuse = reuse && !tile && count > 1;
+        unsigned limit = items;
+        // The paired tile needs complete 32-coefficient blocks, two rows
+        // per warp on down, and enough tokens to amortize partial groups.
+        const bool pair = reuse && count >= 64 && ordered_tile_enabled()
+            && source->gate.type == 39 && source->up.type == 39 && source->down.type == 39
+            && c.ffn%32 == 0 && c.embd%32 == 0;
+        if (pair) {
+            moe_group_parallel_worklist<8><<<1,moe_max_experts,items*sizeof(unsigned),stream>>>(ids,items,c.experts,chunks,chunk_count);
+            if (items > c.experts) limit = c.experts + (items - c.experts) / 8;
+            launch_mx_tile(*source,input,chunks,chunk_count,limit,g,d);
+        } else {
+            if (reuse) {
+                moe_group_parallel_worklist<4><<<1,moe_max_experts,items*sizeof(unsigned),stream>>>(ids,items,c.experts,chunks,chunk_count);
+                // Each active expert consumes a first item, every extra chunk four more.
+                if (items > c.experts) limit = c.experts + (items - c.experts) / 4;
+            } else {
+                moe_group_worklist<<<1,1,0,stream>>>(ids,items,c.experts,chunks,chunk_count);
+            }
+            launch_moe_group_matrix(source->gate,c.experts,input,c.used,false,chunks,chunk_count,limit,g,stream,tile,reuse);
+            launch_moe_group_matrix(source->up,c.experts,input,c.used,false,chunks,chunk_count,limit,u,stream,tile,reuse);
+            // Original elementwise arithmetic and bias lookup, flattened items.
+            moe_activate<<<(c.ffn*items+255)/256,256,0,stream>>>(g,u,source->gb,source->ub,ids,c.ffn,items,c.oai!=0);
+            launch_moe_group_matrix(source->down,c.experts,g,c.used,true,chunks,chunk_count,limit,d,stream,tile,reuse);
+        }
         dim3 combine((c.embd+255)/256,count);
         moe_group_combine<<<combine,256,0,stream>>>(d,source->db,ids,probabilities,c.embd,c.used,count,output);
         return true;
@@ -207,13 +333,13 @@ struct MoeGroupDiagnostic {
 
 extern "C" {
 // Host-array oracle. mode 0=grouped ordered warps, 1=shared-byte MXFP4 tiles,
-// 2=production serial FFNs. graphs 0/1; elapsed excludes allocation/copies/capture.
+// 2=production serial FFNs, 3=parallel grouping and row reuse. graphs 0/1; elapsed excludes allocation/copies/capture.
 int rbitnet_cuda_moe_group_check(const RbitnetMoeConfig *c,const RbitnetLlamaMatrix *matrices,
     const float *gate_bias,const float *up_bias,const float *down_bias,const float *input,
     const unsigned *ids,const float *probabilities,unsigned count,unsigned mode,unsigned graphs,
     unsigned repeats,float *out,float *reference,float *elapsed_ms) {
     if(!c || !matrices || !input || !ids || !probabilities || !out || !reference || !elapsed_ms
-        || !count || count>32 || mode>2 || graphs>1 || !repeats || repeats>100
+        || !count || count>32 || mode>3 || graphs>1 || !repeats || repeats>100
         || !c->embd || c->embd>8192 || !c->ffn || c->ffn>8192 || !c->experts || c->experts>128
         || !c->used || c->used>16 || c->used>c->experts || c->oai>1)return 1;
     for(unsigned i=0;i<count*c->used;i++)if(ids[i]>=c->experts || !isfinite(probabilities[i]))return 1;
@@ -244,7 +370,7 @@ int rbitnet_cuda_moe_group_check(const RbitnetMoeConfig *c,const RbitnetLlamaMat
     if(completion.complete(0,3)!=0)return 3;
     auto enqueue=[&] {
         if(mode==2) {d.serial(d.output,count);return true;}
-        return d.workspace->enqueue(d.input,d.ids,d.probabilities,d.output,count,mode);
+        return d.workspace->enqueue(d.input,d.ids,d.probabilities,d.output,count,mode==1,mode==3);
     };
     // Destruction drains and also abandons a failed capture before releasing
     // device buffers. Successful graphs are destroyed before their workspace.

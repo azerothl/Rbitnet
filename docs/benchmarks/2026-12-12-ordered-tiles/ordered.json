@@ -1,0 +1,81 @@
+{
+  "prefill": {
+    "sum_kernel_ms": 431.00629699999996,
+    "by_kernel_ms": {
+      "moe_mx_pair": 189.21227199999998,
+      "moe_mx_down": 100.13945700000001,
+      "ordered_q5_tile": 69.147065,
+      "ordered_reused_row_gemm Q4_K": 31.528339,
+      "attention_partials": 24.888664,
+      "gpt_router_rows": 5.2568969999999995,
+      "ordered_reused_row_gemm Q8_0": 2.501744,
+      "attention_merge": 2.026694,
+      "moe_group_parallel_worklist": 1.8262710000000006,
+      "gpt_norm_staged": 1.792547,
+      "quant_matvec_kernel Q8_0": 0.913361,
+      "moe_group_combine": 0.656717,
+      "gpt_block_bias": 0.46041800000000027,
+      "resident_add": 0.24138100000000007,
+      "gpt_rope": 0.219586,
+      "gpt_router": 0.133284,
+      "gpt_write_kv": 0.055168,
+      "resident_argmax": 0.006432
+    },
+    "counts": {
+      "gpt_norm_staged": 49,
+      "ordered_q5_tile": 60,
+      "gpt_block_bias": 120,
+      "ordered_reused_row_gemm": 36,
+      "gpt_rope": 24,
+      "gpt_write_kv": 24,
+      "attention_partials": 24,
+      "attention_merge": 24,
+      "gpt_router_rows": 24,
+      "gpt_router": 24,
+      "moe_group_parallel_worklist": 24,
+      "moe_mx_pair": 24,
+      "moe_mx_down": 24,
+      "moe_group_combine": 24,
+      "resident_add": 24,
+      "quant_matvec_kernel": 1,
+      "resident_argmax": 2
+    }
+  },
+  "decode": {
+    "sum_kernel_ms": 441.2789169999997,
+    "by_kernel_ms": {
+      "moe_matrix MXFP4": 156.7304010000004,
+      "gpt_router_rows": 69.38325599999993,
+      "quant_matvec_kernel Q8_0": 56.62636800000001,
+      "attention_partials": 38.150214000000055,
+      "gpt_norm_staged": 36.65582099999936,
+      "gpt_qkv_decode Q5_0": 23.005044999999996,
+      "gpt_qkv_decode Q8_0": 21.67965000000002,
+      "quant_matvec_kernel Q4_K": 18.407301999999977,
+      "attention_merge": 4.245353999999985,
+      "resident_add": 4.075905000000025,
+      "gpt_router": 3.7643989999999357,
+      "gpt_rope": 2.5768500000000203,
+      "moe_activate": 1.9985119999999745,
+      "moe_combine": 1.920337999999995,
+      "gpt_write_kv": 1.7077140000000461,
+      "resident_argmax": 0.35178800000000005
+    },
+    "counts": {
+      "gpt_norm_staged": 3087,
+      "gpt_qkv_decode": 1512,
+      "gpt_rope": 1512,
+      "gpt_write_kv": 1512,
+      "attention_partials": 1512,
+      "attention_merge": 1512,
+      "quant_matvec_kernel": 1575,
+      "resident_add": 4536,
+      "gpt_router_rows": 1512,
+      "gpt_router": 1512,
+      "moe_matrix": 4536,
+      "moe_activate": 1512,
+      "moe_combine": 1512,
+      "resident_argmax": 126
+    }
+  }
+}

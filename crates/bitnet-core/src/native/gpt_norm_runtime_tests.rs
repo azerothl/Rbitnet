@@ -279,3 +279,157 @@ fn actual_gpt_ordered_fastpaths_cross_library_logits_seeded_outputs_prefixes_and
         "GPT_ORDERED_FASTPATH_ACTUAL_DONE worst KL={worst_kl:.3e}, absolute target NLL delta={worst_nll:.3e}"
     );
 }
+
+/// Compare complete teacher-forced logits, including the first serial steps
+/// after each block size. Optionally compare to snapshots from an older DLL.
+#[test]
+fn actual_gpt_wide_blocks() {
+    if std::env::var("RBITNET_GPT_WIDE_TEST").as_deref() != Ok("1") {
+        return;
+    }
+    let path = std::env::var("RBITNET_GPT_BLOCK_GGUF").unwrap();
+    let tok = std::env::var("RBITNET_GPT_BLOCK_TOKENIZER").unwrap();
+    let archive = Arc::new(GgufArchive::mmap_path(Path::new(&path)).unwrap());
+    for (k, v) in [
+        ("RBITNET_MAX_SEQ", "2048"),
+        ("RBITNET_MOE_CACHE_MB", "0"),
+        ("RBITNET_MOE_EXECUTION", "cache"),
+        ("RBITNET_CUDA_GPT_FULL", "1"),
+        ("RBITNET_REQUIRE_GPT_FULL", "1"),
+        ("RBITNET_CUDA_GPT_SEGMENTED", "0"),
+        ("RBITNET_CUDA_GPT_FULL_GRAPH", "1"),
+        ("RBITNET_CUDA_SPLIT_KV", "1"),
+        ("RBITNET_CUDA_GPT_PREFILL", "1"),
+        ("RBITNET_REQUIRE_GPT_PREFILL", "1"),
+        ("RBITNET_CUDA_GPT_PREFILL_TOKENS", "512"),
+        ("RBITNET_CUDA_MOE_FUSED", "0"),
+        ("RBITNET_PREFIX_KV", "0"),
+    ] {
+        std::env::set_var(k, v);
+    }
+    let mut runtime =
+        Runtime::load(archive, Path::new(&tok), BackendKind::Cuda, Family::GptOss).unwrap();
+    let mut full = runtime.gpu_full.take().unwrap();
+    assert!(!full.is_segmented());
+    let capacity = full.prefill_capacity();
+    let expected: usize = std::env::var("RBITNET_GPT_WIDE_EXPECT")
+        .unwrap_or("512".into())
+        .parse()
+        .unwrap();
+    assert_eq!(capacity, expected);
+    let mut failures = 0;
+    let mut checked = 0;
+    let mut mismatches = 0;
+    let mut worst = 0.0f32;
+    let mut changed_top = 0;
+    let mut max_kl = 0.0f64;
+    let width = runtime.cfg.embd;
+    let ends = [32, 127, 128, 255, 256, 511, 512, 513, 514, 515];
+    for (index, text) in [
+        "Paris est la capitale de la France. Un robot visite une bibliothèque et lit des livres. ",
+        "fn somme(values: &[i32]) -> i32 { values.iter().sum() } // empty or negative values\n",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let ids = runtime
+            .tokenizer
+            .encode_ids(&text.repeat(48), true)
+            .unwrap();
+        let tensor = runtime.weights.tensor("token_embd.weight").unwrap();
+        let mut input = vec![0.0; width * 515];
+        for (&id, row) in ids[..515].iter().zip(input.chunks_exact_mut(width)) {
+            crate::ggml::embedding_row_mmap(
+                &runtime.weights.archive,
+                tensor,
+                id as usize,
+                width,
+                runtime.cfg.vocab,
+                row,
+            )
+            .unwrap();
+        }
+        let mut reference = Vec::new();
+        for (i, row) in input.chunks_exact(width).enumerate() {
+            let emit = ends.contains(&(i + 1));
+            let (out, _) = full.run(row, i, emit, false).unwrap();
+            if !emit {
+                continue;
+            }
+            assert_eq!(out.len(), runtime.cfg.vocab);
+            assert!(out.iter().all(|v| v.is_finite()));
+            let file = format!("serial-{index}-{}.f32", i + 1);
+            let bytes: Vec<_> = out.iter().flat_map(|x| x.to_le_bytes()).collect();
+            if let Ok(dir) = std::env::var("RBITNET_GPT_WIDE_REFERENCE") {
+                assert!(
+                    bytes == std::fs::read(Path::new(&dir).join(&file)).unwrap(),
+                    "{file}"
+                );
+            }
+            if let Ok(dir) = std::env::var("RBITNET_GPT_WIDE_SAVE") {
+                std::fs::create_dir_all(&dir).unwrap();
+                std::fs::write(Path::new(&dir).join(&file), bytes).unwrap();
+            }
+            reference.push(out);
+        }
+        for (&end, want) in ends.iter().zip(reference) {
+            let mut out = Vec::new();
+            if end <= 512 {
+                for pos in (0..end).step_by(capacity) {
+                    let next = end.min(pos + capacity);
+                    out = full
+                        .prefill(
+                            &input[pos * width..next * width],
+                            pos,
+                            next - pos,
+                            next == end,
+                            false,
+                        )
+                        .unwrap()
+                        .0;
+                }
+            } else {
+                out = full
+                    .run(&input[(end - 1) * width..end * width], end - 1, true, false)
+                    .unwrap()
+                    .0;
+            }
+            assert_eq!(out.len(), want.len());
+            assert!(out.iter().all(|v| v.is_finite()));
+            let top = |xs: &[f32]| {
+                xs.iter()
+                    .enumerate()
+                    .max_by(|a, b| a.1.total_cmp(b.1))
+                    .unwrap()
+                    .0
+            };
+            changed_top += usize::from(top(&out) != top(&want));
+            let mut diff = 0;
+            for (&a, &b) in out.iter().zip(&want) {
+                diff += usize::from(a.to_bits() != b.to_bits());
+                worst = worst.max((a - b).abs() / (1.0 + b.abs()));
+            }
+            if diff != 0 {
+                let log_z = |xs: &[f32]| {
+                    let m = xs[top(xs)] as f64;
+                    m + xs.iter().map(|&x| (x as f64 - m).exp()).sum::<f64>().ln()
+                };
+                let (p, q) = (log_z(&want), log_z(&out));
+                let kl = want
+                    .iter()
+                    .zip(&out)
+                    .map(|(&w, &o)| {
+                        let lp = w as f64 - p;
+                        lp.exp() * (lp - (o as f64 - q))
+                    })
+                    .sum::<f64>();
+                max_kl = max_kl.max(kl.abs());
+                failures += 1;
+            }
+            mismatches += diff;
+            checked += out.len();
+        }
+    }
+    eprintln!("capacity={capacity} logits={checked} mismatches={mismatches} changed_top={changed_top} max_scaled={worst} max_kl={max_kl}");
+    assert_eq!(failures, 0, "wide blocks must preserve every logit");
+}

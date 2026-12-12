@@ -22,6 +22,40 @@ __global__ void gpt_norm_ordered(float *x,const float *weights,float epsilon,uns
     for(unsigned i=threadIdx.x;i<n;i+=256)y[i]=__fmul_rn(__fmul_rn(x[i],inv),weights[i]);
 }
 #include "gpt_ordered_norm.cuh"
+// Independent rows run on separate SMs during decode. Unrolling gives
+// the compiler room to issue loads ahead of the ordered FMA dependency.
+template<unsigned Lanes, bool Stage>
+__global__ void gpt_router_rows(const float *weights, size_t row_bytes, const float *x,
+    unsigned cols, unsigned rows, float *out) {
+    const unsigned row = blockIdx.x, lane = threadIdx.x;
+    const auto *w = reinterpret_cast<const float*>(
+        reinterpret_cast<const uint8_t*>(weights) + size_t(row)*row_bytes);
+    x += size_t(blockIdx.y)*cols;
+    // At decode there are only a few rows. Load both operands cooperatively
+    // before the long dependent FMA chain, without rounding the products.
+    extern __shared__ float staged[];
+    if constexpr (Stage) {
+        for (unsigned i=lane; i<cols; i+=blockDim.x) {
+            staged[i]=w[i];
+            staged[cols+i]=x[i];
+        }
+        __syncthreads();
+        if (lane>=32) return;
+        w=staged;
+        x=staged+cols;
+    }
+    float sum = 0;
+    if (lane < Lanes) {
+        #pragma unroll 12
+        for (unsigned i = lane; i < cols; i += Lanes) sum = fmaf(w[i],x[i],sum);
+    }
+    float total = 0;
+    #pragma unroll
+    for (unsigned i = 0; i < Lanes; ++i)
+        total = __fadd_rn(total,__shfl_sync(0xffffffff,sum,i));
+    if (!lane) out[size_t(blockIdx.y)*rows+row] = total;
+}
+
 __global__ void gpt_router_matrix_ordered(const float *weights,size_t row_bytes,const float *x,unsigned cols,unsigned rows,unsigned lanes,float *out) {
     const unsigned token=blockIdx.y;x+=size_t(token)*cols;out+=size_t(token)*rows;
     unsigned row=(blockIdx.x*blockDim.x+threadIdx.x)/32,lane=threadIdx.x&31;
@@ -38,13 +72,53 @@ __global__ void gpt_router_matrix_ordered(const float *weights,size_t row_bytes,
         out[row]=total;
     }
 }
+void launch_gpt_router_matrix(const RbitnetLlamaMatrix &m, const float *x, unsigned cols,
+    unsigned rows, unsigned lanes, unsigned count, float *out, cudaStream_t stream) {
+    auto w = static_cast<const float*>(m.weights);
+    if (ordered_tile_enabled() && (lanes==8 || lanes==16) && cols%lanes==0) {
+        const dim3 grid(rows,count);
+        if (count==1 && cols<=4096) {
+            const size_t bytes=2*size_t(cols)*sizeof(float);
+            if (lanes==8) gpt_router_rows<8,true><<<grid,256,bytes,stream>>>(w,m.row_bytes,x,cols,rows,out);
+            else gpt_router_rows<16,true><<<grid,256,bytes,stream>>>(w,m.row_bytes,x,cols,rows,out);
+        } else {
+            if (lanes==8) gpt_router_rows<8,false><<<grid,32,0,stream>>>(w,m.row_bytes,x,cols,rows,out);
+            else gpt_router_rows<16,false><<<grid,32,0,stream>>>(w,m.row_bytes,x,cols,rows,out);
+        }
+    } else {
+        gpt_router_matrix_ordered<<<dim3((rows+7)/8,count),256,0,stream>>>(w,m.row_bytes,x,cols,rows,lanes,out);
+    }
+}
+
+unsigned gpt_router_threads(unsigned experts) {
+    return experts == 32 && ordered_tile_enabled() ? 32 : 1;
+}
+
 __global__ void gpt_router(const float *raw,const float *bias,unsigned count,unsigned used,
     float scale,unsigned *ids,float *probabilities,bool ordered=false) {
-    // GPT-OSS has 32 experts and selects four. A serial selection avoids a
-    // nondeterministic parallel tie reduction and is small beside expert GEMVs.
-    if(threadIdx.x)return;
     raw+=size_t(blockIdx.x)*count;ids+=size_t(blockIdx.x)*used;probabilities+=size_t(blockIdx.x)*used;
-    for(unsigned s=0;s<used;s++) {
+    if (blockDim.x==32) {
+        // Exactly 32 experts. Choose the first surviving lane on a tie, even
+        // for the minimum possible total_cmp key. Normalize in slot order.
+        const unsigned lane = threadIdx.x;
+        const float value = raw[lane], b = bias ? bias[lane] : 0.0f;
+        const unsigned key = gpt_total_key(isnan(value) ? value : (isnan(b) ? b : __fadd_rn(value,b)));
+        bool active = true;
+        for (unsigned s=0; s<used; ++s) {
+            unsigned highest = active ? key : 0;
+#if __CUDA_ARCH__ >= 800
+            highest = __reduce_max_sync(0xffffffff,highest);
+#else
+            for (int d=16; d>0; d/=2)
+                highest = max(highest,__shfl_xor_sync(0xffffffff,highest,d));
+#endif
+            const unsigned id = __ffs(__ballot_sync(0xffffffff,active && key==highest))-1;
+            const float selected = __shfl_sync(0xffffffff,value,id);
+            if (!lane) { ids[s]=id; probabilities[s]=selected; }
+            active = active && lane!=id;
+        }
+        if (lane) return;
+    } else for(unsigned s=0;s<used;s++) {
         unsigned best=0,key=0;bool found=false;
         for(unsigned e=0;e<count;e++) {
             bool selected=false;for(unsigned j=0;j<s;j++)selected|=ids[j]==e;
@@ -105,6 +179,29 @@ struct GptSnapshot {
 
 void gpt_block_destroy(void*);
 void gpt_segmented_block_destroy(void*);
+// Decode-only Q/K/V projections. Rows share one input vector. In particular,
+// the smaller K and V matrices no longer run as separate under-filled grids.
+template<QuantKind VKind>
+__global__ void gpt_qkv_decode(RbitnetLlamaMatrix qm, RbitnetLlamaMatrix km, RbitnetLlamaMatrix vm,
+    const float *x, const float *qb, const float *kb, const float *vb, float *q, float *k, float *v) {
+    unsigned row = blockIdx.x * 4 + threadIdx.x / 32;
+    if (row >= qm.rows + km.rows + vm.rows) return;
+    const bool query = row < qm.rows;
+    const bool value = row >= qm.rows + km.rows;
+    const auto &m = query ? qm : value ? vm : km;
+    const auto *bias = query ? qb : value ? vb : kb;
+    auto *y = query ? q : value ? v : k;
+    row -= query ? 0 : value ? qm.rows + km.rows : qm.rows;
+    const auto *weights = static_cast<const uint8_t*>(m.weights) + size_t(row)*m.row_bytes;
+    const float *inputs[1]={x};
+    float sum[1]={};
+    if (value && VKind == QuantKind::Q8_0)
+        quant_row_dots<QuantKind::Q8_0,1>(weights,inputs,m.cols,sum);
+    else
+        quant_row_dots<QuantKind::Q5_0,1,true>(weights,inputs,m.cols,sum);
+    if (!(threadIdx.x & 31)) y[row]=__fadd_rn(sum[0],bias[row]);
+}
+
 struct ResidentGpt {
     void *block=nullptr;
     RbitnetGptConfig cfg;
@@ -155,14 +252,29 @@ struct ResidentGpt {
         if(cfg.ordered)launch_gpt_ordered_norm(input,norm,cfg.epsilon,cfg.embd,out,residual,1,stream);
         else resident_norm<<<1,256,0,stream>>>(input,norm,cfg.epsilon,cfg.embd,out,residual);
     }
+    void project_qkv(const RbitnetGptLayer &l) {
+        if (ordered_tile_enabled() && l.q.type==6 && l.k.type==6 && (l.v.type==6 || l.v.type==8)
+            && cfg.embd%32==0 && !(l.q.row_bytes%2 || l.k.row_bytes%2 || l.v.row_bytes%2)
+            && !((uintptr_t(l.q.weights)|uintptr_t(l.k.weights)|uintptr_t(l.v.weights))&1)) {
+            const unsigned blocks=(l.q.rows+l.k.rows+l.v.rows+3)/4;
+            if (l.v.type==6)
+                gpt_qkv_decode<QuantKind::Q5_0><<<blocks,128,0,stream>>>(
+                    l.q,l.k,l.v,h,l.q_bias,l.k_bias,l.v_bias,q,k,v);
+            else
+                gpt_qkv_decode<QuantKind::Q8_0><<<blocks,128,0,stream>>>(
+                    l.q,l.k,l.v,h,l.q_bias,l.k_bias,l.v_bias,q,k,v);
+        } else {
+            matrix(l.q,h,q);bias(q,l.q_bias,l.q.rows);
+            matrix(l.k,h,k);bias(k,l.k_bias,l.k.rows);
+            matrix(l.v,h,v);bias(v,l.v_bias,l.v.rows);
+        }
+    }
     void enqueue(unsigned mode,float *trace=nullptr) {
-        const auto &c=cfg;unsigned qs=c.heads*c.head_dim,ks=c.kv_heads*c.head_dim;
+        const auto &c=cfg;unsigned ks=c.kv_heads*c.head_dim;
         for(unsigned il=0;il<c.layers;il++) {
             const auto &l=layers[il];
             normalize(x,l.attn_norm,h);
-            matrix(l.q,h,q);bias(q,l.q_bias,qs);
-            matrix(l.k,h,k);bias(k,l.k_bias,ks);
-            matrix(l.v,h,v);bias(v,l.v_bias,ks);
+            project_qkv(l);
             if(c.rotary)gpt_rope<<<((c.heads+c.kv_heads)*(c.rotary/2)+255)/256,256,0,stream>>>(q,k,frequency,position,c.heads,c.kv_heads,c.head_dim,c.rotary,c.rope_magnitude,phases);
             gpt_write_kv<<<(ks+255)/256,256,0,stream>>>(k,v,keys[il],values[il],position,ks);
             unsigned window=il%2==0?c.window:0;
@@ -171,11 +283,11 @@ struct ResidentGpt {
             else resident_attention<<<c.heads,128,size_t(c.capacity)*sizeof(float),stream>>>(keys[il],values[il],q,position,c.kv_heads,c.heads,c.head_dim,window,scale,attn,l.sinks);
             matrix(l.out,attn,projection);bias(projection,l.out_bias,c.embd);
             normalize(x,l.ffn_norm,h,projection);
-            if(c.ordered && l.router.type==0)gpt_router_matrix_ordered<<<(c.experts+7)/8,256,0,stream>>>(static_cast<const float*>(l.router.weights),l.router.row_bytes,h,c.embd,c.experts,c.ordered,router);
+            if(c.ordered && l.router.type==0)launch_gpt_router_matrix(l.router,h,c.embd,c.experts,c.ordered,1,router,stream);
             else matrix(l.router,h,router);
             bias(router,l.router_bias,c.experts);
             auto *moe=static_cast<ResidentMoe*>(l.moe);
-            gpt_router<<<1,1,0,stream>>>(router,l.selection_bias,c.experts,c.used,c.weight_scale,moe->experts,moe->probabilities,c.ordered!=0);
+            gpt_router<<<1,gpt_router_threads(c.experts),0,stream>>>(router,l.selection_bias,c.experts,c.used,c.weight_scale,moe->experts,moe->probabilities,c.ordered!=0);
             auto previous_stream=moe->stream;auto *previous_input=moe->input,*previous_output=moe->output;
             moe->stream=stream;moe->input=h;moe->output=projection;moe->enqueue();
             moe->stream=previous_stream;moe->input=previous_input;moe->output=previous_output;
@@ -192,12 +304,10 @@ struct ResidentGpt {
         }
     }
     void enqueue_prepare(unsigned il) {
-        const auto &c=cfg;unsigned qs=c.heads*c.head_dim,ks=c.kv_heads*c.head_dim;
+        const auto &c=cfg;unsigned ks=c.kv_heads*c.head_dim;
         const auto &l=layers[il];
             normalize(x,l.attn_norm,h);
-            matrix(l.q,h,q);bias(q,l.q_bias,qs);
-            matrix(l.k,h,k);bias(k,l.k_bias,ks);
-            matrix(l.v,h,v);bias(v,l.v_bias,ks);
+            project_qkv(l);
             if(c.rotary)gpt_rope<<<((c.heads+c.kv_heads)*(c.rotary/2)+255)/256,256,0,stream>>>(q,k,frequency,position,c.heads,c.kv_heads,c.head_dim,c.rotary,c.rope_magnitude,phases);
             gpt_write_kv<<<(ks+255)/256,256,0,stream>>>(k,v,keys[il],values[il],position,ks);
             unsigned window=il%2==0?c.window:0;
@@ -206,10 +316,10 @@ struct ResidentGpt {
             else resident_attention<<<c.heads,128,size_t(c.capacity)*sizeof(float),stream>>>(keys[il],values[il],q,position,c.kv_heads,c.heads,c.head_dim,window,scale,attn,l.sinks);
             matrix(l.out,attn,projection);bias(projection,l.out_bias,c.embd);
             normalize(x,l.ffn_norm,h,projection);
-            if(c.ordered && l.router.type==0)gpt_router_matrix_ordered<<<(c.experts+7)/8,256,0,stream>>>(static_cast<const float*>(l.router.weights),l.router.row_bytes,h,c.embd,c.experts,c.ordered,router);
+            if(c.ordered && l.router.type==0)launch_gpt_router_matrix(l.router,h,c.embd,c.experts,c.ordered,1,router,stream);
             else matrix(l.router,h,router);
             bias(router,l.router_bias,c.experts);
-            gpt_router<<<1,1,0,stream>>>(router,l.selection_bias,c.experts,c.used,c.weight_scale,
+            gpt_router<<<1,gpt_router_threads(c.experts),0,stream>>>(router,l.selection_bias,c.experts,c.used,c.weight_scale,
                 selected_ids,selected_probabilities,c.ordered!=0);
     }
     void enqueue_finish(unsigned il,bool cpu) {
@@ -460,7 +570,7 @@ int rbitnet_cuda_gpt_router_check(const float *raw,const float *bias,unsigned co
     float *device_raw=nullptr,*device_bias=nullptr,*device_prob=nullptr;unsigned *device_ids=nullptr;
     if(cudaStreamCreateWithFlags(&r.stream,cudaStreamNonBlocking)!=cudaSuccess || !r.alloc(device_raw,count,raw)
         || (bias && !r.alloc(device_bias,count,bias)) || !r.alloc(device_prob,used) || !r.alloc(device_ids,used))return 2;
-    gpt_router<<<1,1,0,r.stream>>>(device_raw,device_bias,count,used,scale,device_ids,device_prob);
+    gpt_router<<<1,gpt_router_threads(count),0,r.stream>>>(device_raw,device_bias,count,used,scale,device_ids,device_prob);
     if(cudaGetLastError()!=cudaSuccess || cudaMemcpyAsync(ids,device_ids,used*sizeof(unsigned),cudaMemcpyDeviceToHost,r.stream)!=cudaSuccess
         || cudaMemcpyAsync(probs,device_prob,used*sizeof(float),cudaMemcpyDeviceToHost,r.stream)!=cudaSuccess
         || cudaStreamSynchronize(r.stream)!=cudaSuccess)return 3;return 0;

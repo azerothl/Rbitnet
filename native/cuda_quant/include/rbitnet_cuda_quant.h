@@ -328,9 +328,10 @@ RBITNET_CUDA_API int rbitnet_cuda_mla_full_prefill(void*,const float*,unsigned p
 RBITNET_CUDA_API int rbitnet_cuda_native_completion_check(unsigned,float*);
 
 /* Opt-in fixed-bank GPT block prefill, configured once before the first token.
- * Capacity 1..32; ordered projections and per-expert grouped FFNs. tile=0 uses
+ * Capacity 1..512; ordered projections and per-expert grouped FFNs. tile=0 uses
  * ordered warps, tile=1 additionally shares original MXFP4 bytes across tokens.
- * No new quantization, changed router, or automatic segmented/cache block path.
+ * Above 32 the optional per-position verify output is allocated on first use
+ * and can fail independently of ordinary last-token prefill.
  * Configure refuses unsupported/over-budget workspaces and leaves serial usable. */
 RBITNET_CUDA_API int rbitnet_cuda_gpt_configure_prefill(void*,unsigned capacity,unsigned tile);
 RBITNET_CUDA_API unsigned rbitnet_cuda_gpt_prefill_capacity(void*);

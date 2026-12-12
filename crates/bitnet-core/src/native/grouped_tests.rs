@@ -195,7 +195,7 @@ fn optional_grouped_moe_exact_serial_bits_all_formats_router_slots_tails_graphs_
                         None
                     };
                     for graphs in [0u32, 1] {
-                        for mode in [0u32, 1, 2] {
+                        for mode in [0u32, 1, 2, 3] {
                             let mut actual = vec![f32::NAN; count * N];
                             let mut reference = actual.clone();
                             let mut ms = 0.;
