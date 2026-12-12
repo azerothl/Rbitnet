@@ -68,6 +68,8 @@ Binaries and `compatible_models.json` go in `%LOCALAPPDATA%\Rbitnet`, which is a
 .\scripts\install.ps1 -Uninstall
 ```
 
+For NVIDIA GPUs, download `rbitnet-server-vX.Y.Z-windows-x86_64-cuda.zip` from [GitHub Releases](https://github.com/azerothl/Rbitnet/releases). Extract it into its own directory, keep the `cuda` folder next to the executables and follow the [Windows CUDA guide](docs/WINDOWS_CUDA.md). The PowerShell installer uses the standard ZIP.
+
 ### macOS / Linux
 
 ```bash
@@ -81,7 +83,7 @@ Binaries and `compatible_models.json` go in `~/.local/share/rbitnet`. The script
 ./scripts/install.sh --uninstall
 ```
 
-Release archives are `rbitnet-server-vX.Y.Z-windows-x86_64.zip`, `rbitnet-server-vX.Y.Z-linux-x86_64.tar.gz` and `rbitnet-server-vX.Y.Z-macos-arm64.tar.gz` on [GitHub Releases](https://github.com/azerothl/Rbitnet/releases). Each archive contains `rbitnet`, `rbitnet-server`, `rbitnet-runner` and `rbitnet-proxy`.
+Standard release archives are `rbitnet-server-vX.Y.Z-windows-x86_64.zip`, `rbitnet-server-vX.Y.Z-linux-x86_64.tar.gz` and `rbitnet-server-vX.Y.Z-macos-arm64.tar.gz` on [GitHub Releases](https://github.com/azerothl/Rbitnet/releases). Each archive contains `rbitnet`, `rbitnet-server`, `rbitnet-runner` and `rbitnet-proxy`.
 
 ### Build from source
 

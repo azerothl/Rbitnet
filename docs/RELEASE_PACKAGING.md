@@ -7,12 +7,11 @@ Rbitnet release assets are produced by `.github/workflows/release.yml` when a `v
 Current asset names are:
 
 - `rbitnet-server-vX.Y.Z-windows-x86_64.zip`
+- `rbitnet-server-vX.Y.Z-windows-x86_64-cuda.zip` ([portable CUDA bundle](WINDOWS_CUDA.md))
 - `rbitnet-server-vX.Y.Z-linux-x86_64.tar.gz`
-- `rbitnet-server-vX.Y.Z-linux-aarch64.tar.gz`
-- `rbitnet-server-vX.Y.Z-macos-x86_64.tar.gz`
 - `rbitnet-server-vX.Y.Z-macos-arm64.tar.gz`
 
-Each archive contains `rbitnet`, `rbitnet-server`, `rbitnet-runner`, and `rbitnet-proxy`.
+Each archive contains `rbitnet`, `rbitnet-server`, `rbitnet-runner`, `rbitnet-proxy` and `compatible_models.json`. Use the standard Windows ZIP for WinGet.
 
 ## Checklist
 
@@ -26,7 +25,7 @@ sha256sum rbitnet-server-vX.Y.Z-*.tar.gz rbitnet-server-vX.Y.Z-*.zip
 ```
 
 ```powershell
-Get-FileHash .\rbitnet-server-vX.Y.Z-windows-x86_64.zip -Algorithm SHA256
+Get-FileHash .\rbitnet-server-vX.Y.Z-windows-x86_64*.zip -Algorithm SHA256
 ```
 
 4. Update `packaging/homebrew/rbitnet.rb`: version, URLs, and every `sha256`.

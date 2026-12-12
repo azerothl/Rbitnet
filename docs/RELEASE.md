@@ -6,11 +6,18 @@ Overall **feature and gap tracking** for the repo: [STATUS_AND_ROADMAP.md](STATU
 
 ## Prebuilt binaries (GitHub Actions)
 
-Pushing a tag matching `v*` (for example `v0.2.0`) runs [`.github/workflows/release.yml`](../.github/workflows/release.yml). It builds **`rbitnet-server`** and the **`rbitnet`** CLI (`cargo build -p bitnet-server -p rbitnet-cli --release --locked`) on **Linux (x86_64)**, **Windows (x86_64)**, and **macOS** (architecture matches the runner, e.g. `arm64` on Apple Silicon), then uploads archives to a **GitHub Release** for that tag. Each archive contains **both** executables:
+Pushing a `v*` tag runs [the release workflow](../.github/workflows/release.yml).
+Each of the [four archives](RELEASE_PACKAGING.md#asset-names) contains
+`rbitnet`, `rbitnet-server`, `rbitnet-runner`, `rbitnet-proxy` and the model catalog.
 
-- `rbitnet-server-vX.Y.Z-linux-<arch>.tar.gz` — includes `rbitnet-server` and `rbitnet`
-- `rbitnet-server-vX.Y.Z-macos-<arch>.tar.gz` — includes `rbitnet-server` and `rbitnet`
-- `rbitnet-server-vX.Y.Z-windows-<arch>.zip` — includes `rbitnet-server.exe` and `rbitnet.exe`
+The Windows job packages the same executables twice. The standard ZIP is used by
+the installer. The [CUDA ZIP](WINDOWS_CUDA.md) adds the native library, cuBLAS,
+licenses and setup guide. The runner checks the signed CUDA Toolkit installer,
+loads the bundled DLL and tests HTTP inference on CPU with the DLL disabled.
+GPU inference requires a separate test on NVIDIA hardware.
+
+The publish job requires all four archives and checks their SHA-256 digests
+against GitHub after upload. Pull requests build previews without publishing.
 
 Requirements: `Cargo.lock` must be committed so `--locked` succeeds.
 

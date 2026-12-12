@@ -12,6 +12,11 @@ on:
       - Cargo.lock
       - .github/workflows/release.yml
       - .github/workflows/installer-smoke.yml
+      - .github/scripts/package-windows-cuda.ps1
+      - scripts/build_cuda_quant.ps1
+      - scripts/package_windows_cuda.ps1
+      - scripts/smoke_windows_cuda.ps1
+      - docs/WINDOWS_CUDA.md
 
 permissions:
   contents: read
@@ -28,7 +33,7 @@ jobs:
         include:
           - os: ubuntu-22.04
             package: unix
-          - os: windows-latest
+          - os: windows-2022
             package: windows
           - os: macos-latest
             package: unix
@@ -119,6 +124,13 @@ jobs:
             Pop-Location
           }
 
+      - name: Package and smoke-test Windows CUDA
+        if: matrix.package == 'windows'
+        shell: pwsh
+        run: |
+          $archive = "rbitnet-server-$env:PACKAGE_TAG-windows-x86_64-cuda.zip"
+          ./.github/scripts/package-windows-cuda.ps1 -Archive $archive
+
       - name: Upload artifact (Unix)
         if: matrix.package == 'unix'
         uses: actions/upload-artifact@v4
@@ -132,7 +144,10 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: binary-${{ matrix.os }}-${{ github.run_id }}
-          path: rbitnet-server-*.zip
+          compression-level: 0
+          path: |
+            rbitnet-server-${{ env.PACKAGE_TAG }}-windows-x86_64.zip
+            rbitnet-server-${{ env.PACKAGE_TAG }}-windows-x86_64-cuda.zip
           if-no-files-found: error
 
   publish:
@@ -151,17 +166,37 @@ jobs:
 
       - name: Collect release files
         run: |
+          set -euo pipefail
           mkdir -p upload
-          find dist -type f \( -name '*.tar.gz' -o -name '*.zip' \) -exec cp -v {} upload/ \;
-          ls -la upload/
+          for suffix in linux-x86_64.tar.gz macos-arm64.tar.gz windows-x86_64.zip windows-x86_64-cuda.zip; do
+            file="rbitnet-server-${PACKAGE_TAG}-${suffix}"
+            test -s "dist/$file" || { echo "::error::Missing $file"; exit 1; }
+            cp -v "dist/$file" upload/
+          done
+          sha256sum upload/*
 
       - name: Create GitHub Release and upload assets
         uses: softprops/action-gh-release@v2
         with:
           files: upload/*
+          fail_on_unmatched_files: true
           generate_release_notes: true
+          body: |
+            **Windows with NVIDIA CUDA** — Download the `-windows-x86_64-cuda.zip` archive and keep the `cuda` directory beside the executables. See the [Windows CUDA guide](https://github.com/${{ github.repository }}/blob/${{ github.ref_name }}/docs/WINDOWS_CUDA.md) for requirements. The standard Windows installer uses the smaller ZIP.
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Verify published archive digests
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$PACKAGE_TAG" > release.json
+          for file in upload/*; do
+            digest="sha256:$(sha256sum "$file" | cut -d' ' -f1)"
+            jq -e --arg name "${file##*/}" --arg digest "$digest" \
+              'any(.assets[]; .name == $name and .state == "uploaded" and .digest == $digest)' release.json
+          done
 
   verify-published-installers:
     needs: publish

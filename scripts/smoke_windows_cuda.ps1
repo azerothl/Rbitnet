@@ -17,7 +17,8 @@ $cwd = Join-Path $root 'cwd'
 New-Item -ItemType Directory -Path $cwd -Force | Out-Null
 Expand-Archive -LiteralPath $zip -DestinationPath $install
 foreach ($file in @('rbitnet.exe','rbitnet-server.exe','rbitnet-runner.exe','rbitnet-proxy.exe',
-                    'compatible_models.json','cuda/rbitnet_cuda_quant64.dll','cuda/cublas64_13.dll',
+                    'compatible_models.json','LICENSE','CUDA.md',
+                    'cuda/rbitnet_cuda_quant64.dll','cuda/cublas64_13.dll',
                     'cuda/cublasLt64_13.dll','cuda/NVIDIA-CUDA-LICENSE.txt')) {
     if (-not (Test-Path -LiteralPath (Join-Path $install $file) -PathType Leaf)) { throw "Missing $file" }
 }
@@ -65,6 +66,17 @@ Push-Location $cwd
 try {
     Get-ChildItem Env:RBITNET_* | ForEach-Object { Remove-Item -LiteralPath "Env:$($_.Name)" }
     $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot;$PSHOME"
+    # Hosted runners have no GPU. Resolve the DLL and its dependencies from the ZIP
+    # without using the build host's CUDA Toolkit or starting a CUDA context.
+    $cleanPath = $env:PATH
+    $cuda = Join-Path $install 'cuda'
+    $env:PATH = "$cuda;$cleanPath"
+    try {
+        $library = [Runtime.InteropServices.NativeLibrary]::Load((Join-Path $cuda 'rbitnet_cuda_quant64.dll'))
+        try {
+            [void][Runtime.InteropServices.NativeLibrary]::GetExport($library, 'rbitnet_cuda_quant_abi_version')
+        } finally { [Runtime.InteropServices.NativeLibrary]::Free($library) }
+    } finally { $env:PATH = $cleanPath }
     & (Join-Path $install 'rbitnet.exe') --version
     if ($LASTEXITCODE -ne 0) { throw 'CLI version failed' }
     & (Join-Path $install 'rbitnet-server.exe') --version
