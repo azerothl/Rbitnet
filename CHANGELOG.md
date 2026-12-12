@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-12
+
+### Added
+
+- Experimental native text inference for Qwen4-35B-A3B (`qwen4exp`) on CPU and hybrid CUDA. Keep all numbered GGUF shards together. The hybrid path can process prompt blocks of up to 128 tokens with `RBITNET_QWEN4_CUDA_CHUNK_TOKENS`. See [model limits](docs/LIMITATIONS.md).
+- Opt-in CUDA projection and expert reuse with `RBITNET_CUDA_ORDERED_REUSE=1` and `RBITNET_CUDA_MOE_REUSE=1`. The new `RBITNET_CUDA_ORDERED_TILE=1` profile enables both and adds paired MXFP4 experts, fused GPT-OSS QKV decode and faster routing.
+- An optional BitNet I2_S CPU profile selected by `RBITNET_EXECUTION_PROFILE=auto` with the automatic backend. The server exposes the active profile through `rbitnet_execution_profile_info` on `/metrics`.
+- Experimental Llama prefill selection with `RBITNET_CUDA_PREFILL=auto`, ordered speculative verification with `RBITNET_CUDA_VERIFY_ORDERED=1` and indexed speculative lookup with `RBITNET_SPECULATIVE_INDEXED=1`. Mixed MLA expert execution can overlap CPU and CUDA work with `RBITNET_MOE_OVERLAP=1`.
+- CPU attention diagnostics with `RBITNET_ATTN_EXACT=1`, Qwen3.5 NextN and DFlash research probes, and a separate [Windows CUDA validation package](docs/WINDOWS_CUDA.md).
+
+### Changed
+
+- Fixed-bank GPT-OSS prefill now accepts up to 512 tokens per block via `RBITNET_CUDA_GPT_PREFILL_TOKENS`. It retries smaller workspaces on allocation failure. The default remains 16 tokens and segmented execution retains its 32-token limit.
+- Standard release archives include the CLI, server, runner, proxy and model catalog. To use the new CUDA kernels, build the matching [native CUDA library](native/cuda_quant/README.md) separately. See the [GPT-OSS configuration and measurements](docs/benchmarks/2026-12-12-ordered-tiles/README.md).
+
 ## [0.2.1]
 
 ### Fixed
