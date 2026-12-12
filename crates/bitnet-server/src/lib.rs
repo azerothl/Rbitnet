@@ -1243,7 +1243,7 @@ pub fn build_prompt_from_messages_with_tokenizer_template(
     messages: &[ChatMessage],
     tokenizer_template: Option<&str>,
 ) -> String {
-    try_build_prompt_from_messages_with_tokenizer_template(messages, tokenizer_template)
+    try_build_prompt_from_messages_with_tokenizer_template(messages, tokenizer_template, None)
         .unwrap_or_else(|error| {
             tracing::warn!(%error,"chat template render failed");
             build_raw_prompt(messages)
@@ -1253,11 +1253,12 @@ pub fn build_prompt_from_messages_with_tokenizer_template(
 fn try_build_prompt_from_messages_with_tokenizer_template(
     messages: &[ChatMessage],
     tokenizer_template: Option<&str>,
+    model_family: Option<&str>,
 ) -> Result<String, String> {
     if let Ok(template) = std::env::var("RBITNET_CHAT_TEMPLATE") {
         let template = template.trim();
         if !template.is_empty() {
-            return try_apply_chat_template(template, messages);
+            return try_apply_chat_template(template, messages, model_family);
         }
     }
     let chat_format = std::env::var("RBITNET_CHAT_FORMAT")
@@ -1266,7 +1267,7 @@ fn try_build_prompt_from_messages_with_tokenizer_template(
         .filter(|s| !s.is_empty());
     if chat_format.is_none() {
         if let Some(template) = tokenizer_template.map(str::trim).filter(|s| !s.is_empty()) {
-            return try_apply_chat_template(template, messages);
+            return try_apply_chat_template(template, messages, model_family);
         }
     }
     Ok(
@@ -1354,9 +1355,18 @@ fn apply_simple_chat_template(template: &str, messages: &[ChatMessage]) -> Strin
         .replace("{assistant}", &assistant)
 }
 
-fn try_apply_chat_template(template: &str, messages: &[ChatMessage]) -> Result<String, String> {
+fn try_apply_chat_template(
+    template: &str,
+    messages: &[ChatMessage],
+    model_family: Option<&str>,
+) -> Result<String, String> {
     if template.contains("{%") || template.contains("{{") {
-        return chat_template::render(template, messages);
+        let reasoning_effort = if model_family == Some("qwen4exp") {
+            "off"
+        } else {
+            "low"
+        };
+        return chat_template::render(template, messages, reasoning_effort);
     }
     if template.contains("<|start_header_id|>") && template.contains("<|eot_id|>") {
         return Ok(build_llama3_prompt(messages));
@@ -1698,6 +1708,7 @@ async fn chat_completions(
     let prompt = match try_build_prompt_from_messages_with_tokenizer_template(
         &req.messages,
         tokenizer_chat_template.as_deref(),
+        Some(engine.model_family()),
     ) {
         Ok(prompt) => prompt,
         Err(message) => {

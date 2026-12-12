@@ -111,10 +111,13 @@ impl Weights {
                 "native CUDA quant library unavailable; build scripts/build_cuda_quant.ps1".into(),
             ));
         }
+        let qwen4 = result.archive.normalized_architecture().as_deref() == Some("qwen4exp");
         let requested_weights = std::env::var("RBITNET_HYBRID_MAX_VRAM_MB")
             .ok()
             .and_then(|s| s.parse::<usize>().ok())
-            .unwrap_or(if kind == BackendKind::Cuda {
+            .unwrap_or(if qwen4 {
+                11264
+            } else if kind == BackendKind::Cuda {
                 12288
             } else {
                 512
@@ -201,6 +204,9 @@ impl Weights {
             .filter(|t| {
                 t.dimensions.len() >= 2
                     && (t.name != "token_embd.weight" || tied_output)
+                    && (!qwen4
+                        || t.name == "output.weight"
+                        || (tied_output && t.name == "token_embd.weight"))
                     && !t.name.contains("nextn")
             })
             .collect();
@@ -304,7 +310,7 @@ impl Weights {
             .tensor_by_name(name)
             .ok_or_else(|| BitNetError::Inference(format!("missing GGUF tensor `{name}`")))
     }
-    pub(super) fn device_matrix(&self, name: &str) -> Option<CudaDeviceQuantMatrix> {
+    pub(crate) fn device_matrix(&self, name: &str) -> Option<CudaDeviceQuantMatrix> {
         let t = self.tensor(name).ok()?;
         let p = self.archive.tensor_payload(t).ok()?.as_ptr() as usize;
         self.resident.get(&p).cloned()

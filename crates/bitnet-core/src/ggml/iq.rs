@@ -1,5 +1,5 @@
 //! I-quant dequant (llama.cpp `ggml-quants.c` layouts).
-//! Wired: IQ2_XXS/XS/S, IQ3_XXS/S, IQ1_S/M, IQ4_XS (GSQ-RCO mixed packs).
+//! Wired: IQ2_XXS/XS/S, IQ3_XXS/S, IQ1_S/M, IQ4_NL and IQ4_XS.
 
 use half::f16;
 
@@ -11,7 +11,7 @@ use crate::ggml::iq_tables::{
 
 const QK_K: usize = 256;
 const IQ1S_DELTA: f32 = 0.125;
-const KVALUES_IQ4NL: [i8; 16] = [
+pub(super) const KVALUES_IQ4NL: [i8; 16] = [
     -127, -104, -83, -65, -49, -35, -22, -10, 1, 13, 25, 38, 53, 69, 89, 113,
 ];
 
@@ -20,6 +20,7 @@ pub const IQ2_XXS: u32 = 16;
 pub const IQ2_XS: u32 = 17;
 pub const IQ3_XXS: u32 = 18;
 pub const IQ1_S: u32 = 19;
+pub const IQ4_NL: u32 = 20;
 pub const IQ3_S: u32 = 21;
 pub const IQ2_S: u32 = 22;
 pub const IQ4_XS: u32 = 23;
@@ -28,8 +29,19 @@ pub const IQ1_M: u32 = 29;
 pub fn is_supported_iquant(ty: u32) -> bool {
     matches!(
         ty,
-        IQ2_XXS | IQ2_XS | IQ3_XXS | IQ1_S | IQ3_S | IQ2_S | IQ4_XS | IQ1_M
+        IQ2_XXS | IQ2_XS | IQ3_XXS | IQ1_S | IQ4_NL | IQ3_S | IQ2_S | IQ4_XS | IQ1_M
     )
+}
+
+/// Device codebooks, in the field order of the native CUDA IQ GEMV ABI.
+pub(crate) fn cuda_iquant_codebooks() -> Vec<u8> {
+    let mut bytes = Vec::with_capacity(15488);
+    for grid in [&IQ2XXS_GRID[..], &IQ2XS_GRID, &IQ2S_GRID] {
+        bytes.extend(grid.iter().flat_map(|entry| entry.to_le_bytes()));
+    }
+    bytes.extend(IQ3XXS_GRID.iter().flat_map(|entry| entry.to_le_bytes()));
+    bytes.extend(KSIGNS_IQ2XS);
+    bytes
 }
 
 fn fp16_to_f32(bits: u16) -> f32 {
@@ -61,9 +73,10 @@ fn signed_grid(val: u8, signs: u8, bit: usize) -> f32 {
     val as f32 * s
 }
 
-/// Decode one 256-element I-quant block into `out`.
+/// Decode one I-quant block into `out`.
 pub fn decode_iq_block(ty: u32, data: &[u8], out: &mut [f32]) -> Result<()> {
-    if out.len() != QK_K {
+    let elements = if ty == IQ4_NL { 32 } else { QK_K };
+    if out.len() != elements {
         return Err(BitNetError::InvalidGguf("i-quant block out len".into()));
     }
     match ty {
@@ -74,19 +87,20 @@ pub fn decode_iq_block(ty: u32, data: &[u8], out: &mut [f32]) -> Result<()> {
         IQ3_S => decode_iq3_s(data, out),
         IQ1_S => decode_iq1_s(data, out),
         IQ1_M => decode_iq1_m(data, out),
+        IQ4_NL => decode_iq4_nl(data, out),
         IQ4_XS => decode_iq4_xs(data, out),
         _ => Err(BitNetError::UnsupportedGgmlType(ty)),
     }
 }
 
 pub fn dequant_iquant(ty: u32, data: &[u8], n: usize) -> Result<Vec<f32>> {
-    if n % QK_K != 0 {
-        return Err(BitNetError::InvalidGguf(
-            "i-quant nelements must be divisible by 256".into(),
-        ));
+    let (elements, block) = crate::ggml::types::type_layout(ty)?;
+    if n % elements != 0 {
+        return Err(BitNetError::InvalidGguf(format!(
+            "i-quant nelements must be divisible by {elements}"
+        )));
     }
-    let (_, block) = crate::ggml::types::type_layout(ty)?;
-    let nb = n / QK_K;
+    let nb = n / elements;
     let need = nb
         .checked_mul(block)
         .ok_or_else(|| BitNetError::InvalidGguf("i-quant payload overflow".into()))?;
@@ -102,10 +116,22 @@ pub fn dequant_iquant(ty: u32, data: &[u8], n: usize) -> Result<Vec<f32>> {
         decode_iq_block(
             ty,
             &data[i * block..(i + 1) * block],
-            &mut y[i * QK_K..(i + 1) * QK_K],
+            &mut y[i * elements..(i + 1) * elements],
         )?;
     }
     Ok(y)
+}
+
+fn decode_iq4_nl(data: &[u8], out: &mut [f32]) -> Result<()> {
+    if data.len() != 18 {
+        return Err(BitNetError::InvalidGguf("iq4_nl block len".into()));
+    }
+    let scale = fp16_to_f32(u16::from_le_bytes([data[0], data[1]]));
+    for (i, &packed) in data[2..].iter().enumerate() {
+        out[i] = scale * f32::from(KVALUES_IQ4NL[(packed & 15) as usize]);
+        out[i + 16] = scale * f32::from(KVALUES_IQ4NL[(packed >> 4) as usize]);
+    }
+    Ok(())
 }
 
 fn grid8_iq2xxs(idx: usize) -> [u8; 8] {
@@ -412,12 +438,49 @@ mod tests {
     #[test]
     fn iquant_types_are_mmap_matvec() {
         for ty in [
-            IQ2_XXS, IQ2_XS, IQ2_S, IQ3_XXS, IQ3_S, IQ1_S, IQ1_M, IQ4_XS,
+            IQ2_XXS, IQ2_XS, IQ2_S, IQ3_XXS, IQ3_S, IQ1_S, IQ1_M, IQ4_NL, IQ4_XS,
         ] {
             assert!(crate::ggml::ggml_type_supported_mmap_matvec(ty), "ty={ty}");
             assert!(is_supported_iquant(ty));
         }
-        assert!(!is_supported_iquant(20)); // IQ4_NL still unwired (32-element blocks)
+    }
+
+    #[test]
+    fn iq4_nl_row_uses_split_nibbles_and_independent_block_scales() {
+        let expected_values = [
+            -127.0, -104.0, -83.0, -65.0, -49.0, -35.0, -22.0, -10.0, 1.0, 13.0, 25.0, 38.0, 53.0,
+            69.0, 89.0, 113.0,
+        ];
+        let mut packed = Vec::new();
+        let mut expected = Vec::new();
+        for scale in [0.5, 2.0] {
+            packed.extend_from_slice(&f16::from_f32(scale).to_bits().to_le_bytes());
+            packed.extend((0u8..16).map(|i| ((15 - i) << 4) | i));
+            expected.extend(
+                expected_values
+                    .iter()
+                    .chain(expected_values.iter().rev())
+                    .map(|v| v * scale),
+            );
+        }
+
+        let mut row = [0.0; 64];
+        crate::ggml::decode_row_to_f32(IQ4_NL, &packed, &mut row).unwrap();
+        assert_eq!(row.as_slice(), expected);
+        assert_eq!(
+            crate::ggml::tensor_to_f32(&packed, IQ4_NL, &[64]).unwrap(),
+            expected
+        );
+
+        let x: Vec<_> = (0..64).map(|i| (i as f32 - 24.0) / 8.0).collect();
+        let expected_dot = expected
+            .iter()
+            .zip(&x)
+            .map(|(weight, x)| weight * x)
+            .sum::<f32>();
+        let exact_dot = crate::ggml::dot_row(IQ4_NL, &packed, &x).unwrap();
+        assert!((exact_dot - expected_dot).abs() < 1e-4);
+        assert!(crate::ggml::decode_row_to_f32(IQ4_NL, &packed[1..], &mut row).is_err());
     }
 
     #[test]
@@ -457,11 +520,101 @@ mod tests {
     }
 
     #[test]
-    fn unknown_iq_still_unsupported() {
-        let err = crate::ggml::tensor_to_f32(&[0u8; 18], 20, &[32, 1]).unwrap_err();
-        match err {
-            BitNetError::UnsupportedGgmlType(20) => {}
-            other => panic!("expected UnsupportedGgmlType(20), got {other:?}"),
+    fn quant_with_known_layout_but_without_decoder_is_rejected() {
+        let err = crate::ggml::tensor_to_f32(&[0u8; 36], 40, &[64, 1]).unwrap_err();
+        assert!(matches!(err, BitNetError::UnsupportedGgmlType(40)), "{err:?}");
+    }
+
+    #[test]
+    #[ignore = "requires a CUDA device and a native quant DLL with grouped I-quant GEMV"]
+    fn native_cuda_grouped_rows_match_cpu_for_supported_iquant_formats() {
+        use std::{ffi::c_void, ptr};
+
+        type Kernel = unsafe extern "C" fn(
+            u32,
+            *const c_void,
+            *const c_void,
+            usize,
+            u32,
+            u32,
+            u32,
+            *const u32,
+            u32,
+            *const f32,
+            u32,
+            *mut f32,
+            *mut c_void,
+        ) -> i32;
+
+        let lib = crate::ggml::load_cuda_quant_library().expect("native CUDA quant library");
+        let kernel = unsafe {
+            lib.get::<Kernel>(b"rbitnet_cuda_iquant_grouped_gemv\0")
+                .unwrap()
+        };
+        let runtime = crate::backend::CudaRuntime::try_load().expect("CUDA device");
+
+        let codebooks = cuda_iquant_codebooks();
+        assert_eq!(codebooks.len(), 15488);
+        let tables = runtime.upload_u8(&codebooks).unwrap();
+        const COLS: usize = 512;
+        const ROWS: usize = 9;
+        const EXPERTS: usize = 3;
+        let selected = [2_u32, 0];
+        let selection = runtime
+            .upload_raw(selected.as_ptr().cast(), std::mem::size_of_val(&selected))
+            .unwrap();
+        let x: Vec<_> = (0..COLS * selected.len())
+            .map(|i| (i as f32 * 0.173).sin())
+            .collect();
+        let input = runtime.upload_f32(&x).unwrap();
+        let output = runtime.upload_f32(&[f32::NAN; ROWS * 2]).unwrap();
+        let selected_ptr = selection.as_device_ptr().cast();
+
+        for ty in [IQ2_XXS, IQ2_XS, IQ3_XXS, IQ2_S] {
+            let (block, bytes) = super::super::types::type_layout(ty).unwrap();
+            let row_bytes = COLS / block * bytes;
+            let mut payload: Vec<_> = (0..EXPERTS * ROWS * row_bytes)
+                .map(|i| (i * 37 + i / 17 * 11) as u8)
+                .collect();
+            for packed in payload.chunks_exact_mut(bytes) {
+                packed[..2].copy_from_slice(&f16::from_f32(0.01).to_bits().to_le_bytes());
+            }
+            let weights = runtime.upload_u8(&payload).unwrap();
+            for stride in [0, COLS] {
+                let status = unsafe {
+                    kernel(
+                        ty,
+                        tables.as_device_ptr(),
+                        weights.as_device_ptr(),
+                        row_bytes,
+                        COLS as u32,
+                        ROWS as u32,
+                        EXPERTS as u32,
+                        selected_ptr,
+                        selected.len() as u32,
+                        input.as_device_ptr().cast(),
+                        stride as u32,
+                        output.as_device_ptr().cast(),
+                        ptr::null_mut(),
+                    )
+                };
+                assert_eq!(status, 0, "GGML type {ty}");
+                let values = output.download_f32().unwrap();
+                for (slot, &expert) in selected.iter().enumerate() {
+                    let x = &x[slot * stride..slot * stride + COLS];
+                    for row in 0..ROWS {
+                        let start = (expert as usize * ROWS + row) * row_bytes;
+                        let expected =
+                            crate::ggml::dot_row(ty, &payload[start..start + row_bytes], x)
+                                .unwrap();
+                        let actual = values[slot * ROWS + row];
+                        assert!(
+                            (actual - expected).abs() <= 8e-5 * expected.abs().max(1.0),
+                            "GGML type {ty}, expert {expert}, row {row}: {actual} vs {expected}"
+                        );
+                    }
+                }
+            }
         }
     }
 

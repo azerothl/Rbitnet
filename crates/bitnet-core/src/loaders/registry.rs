@@ -100,6 +100,16 @@ fn dispatch_gguf_executor_inner(
         );
     }
 
+    if key == "qwen4exp" {
+        return crate::qwen4::build_executor(
+            backend_kind,
+            gguf,
+            model_path,
+            isolated_from_env,
+            tokenizer_override,
+        );
+    }
+
     if key == "qwen3" {
         return qwen3::build_qwen3_executor(
             backend_kind,

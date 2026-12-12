@@ -51,13 +51,16 @@ __global__ void qwen_delta(float *state,const float *qkv,const float *alpha,cons
     for(int s=16;s;s/=2)output+=__shfl_down_sync(0xffffffff,output,s);
     if(!lane)out[row]=output/sqrtf(float(head));
 }
+// A packed QKV/Z projection has more columns than the causal convolution.
+template<bool PackedInput=false>
 __global__ void qwen_conv_block(const float *input,float *history,const float *weights,
-    unsigned taps,unsigned width,float *activated,unsigned count) {
+    unsigned taps,unsigned width,float *activated,unsigned count,unsigned input_stride=0) {
     unsigned i=blockIdx.x*blockDim.x+threadIdx.x;if(i>=width)return;
     float previous[16];
     for(unsigned t=0;t+1<taps;t++)previous[t]=history[size_t(t)*width+i];
     for(unsigned token=0;token<count;token++) {
-        float value=input[size_t(token)*width+i],sum=0;
+        const unsigned stride=PackedInput?input_stride:width;
+        float value=input[size_t(token)*stride+i],sum=0;
         for(unsigned t=0;t+1<taps;t++) {
             sum=__fadd_rn(sum,__fmul_rn(previous[t],weights[size_t(i)*taps+t]));
             previous[t]=(t+2<taps)?previous[t+1]:value;
@@ -79,6 +82,7 @@ __global__ void qwen_l2(float *qkv,unsigned head,float epsilon,unsigned stride=0
     float inv=1.0f/sqrtf(fmaxf(sums[0]+sums[1]+sums[2]+sums[3],epsilon));
     for(unsigned i=threadIdx.x;i<head;i+=128)x[i]*=inv;
 }
+template<bool PackedGates=false>
 __global__ void qwen_delta_block(float *state,const float *qkv,const float *alpha,const float *beta,
     const float *dt,const float *a,unsigned head,unsigned num_k,unsigned num_v,float *out,unsigned count) {
     unsigned row=(blockIdx.x*blockDim.x+threadIdx.x)/32,lane=threadIdx.x&31;
@@ -91,7 +95,8 @@ __global__ void qwen_delta_block(float *state,const float *qkv,const float *alph
     // state is written to device memory; each intermediate output is retained.
     for(unsigned token=0;token<count;token++) {
     const float *current=qkv+size_t(token)*(2*num_k+num_v)*head;
-    const float *al=alpha+size_t(token)*num_v,*be=beta+size_t(token)*num_v;
+    const auto gate_offset=size_t(token)*num_v*(PackedGates?2:1);
+    const float *al=alpha+gate_offset,*be=beta+gate_offset;
     float t=al[vh]+dt[vh];
     float sp=t>35.0f?t:(t<-35.0f?0.0f:log1pf(expf(t)));
     float decay=expf(sp*a[vh]),b=1.0f/(1.0f+expf(-be[vh]));

@@ -60,7 +60,7 @@ impl BackendKind {
     ) -> Self {
         match Self::explicit_from_value(raw) {
             Some(kind) => kind,
-            None if architecture == "mixtral" => Self::Cpu,
+            None if matches!(architecture, "mixtral" | "qwen4exp") => Self::Cpu,
             None => detect(),
         }
     }
@@ -608,7 +608,7 @@ impl CudaRuntime {
         }
     }
 
-    fn copy_host_to_device(&self, dst: *mut c_void, src: *const c_void, nbytes: usize) -> bool {
+    pub(crate) fn copy_host_to_device(&self, dst: *mut c_void, src: *const c_void, nbytes: usize) -> bool {
         let mut status =
             unsafe { (self.cuda_memcpy)(dst, src, nbytes, CUDA_MEMCPY_HOST_TO_DEVICE) };
         // Pageable H2D cudaMemcpy may return after staging, before DMA ends.
@@ -630,7 +630,7 @@ impl CudaRuntime {
         ok
     }
 
-    fn copy_device_to_host(&self, dst: *mut c_void, src: *const c_void, nbytes: usize) -> bool {
+    pub(crate) fn copy_device_to_host(&self, dst: *mut c_void, src: *const c_void, nbytes: usize) -> bool {
         let ok = unsafe { (self.cuda_memcpy)(dst, src, nbytes, CUDA_MEMCPY_DEVICE_TO_HOST) }
             == CUDA_SUCCESS;
         if ok {
