@@ -197,6 +197,7 @@ pub fn ggml_type_supported_mmap_matvec(ty: u32) -> bool {
             | 17
             | 18
             | 19
+            | 20
             | 21
             | 22
             | 23
@@ -225,7 +226,7 @@ pub fn dot_row(ty: u32, row_payload: &[u8], x: &[f32]) -> Result<f32> {
         1 => dot_row_f16(row_payload, x),
         30 => dot_row_bf16(row_payload, x),
         2 => dot_row_q4_0(row_payload, x),
-        6 | 10 | 13 | 16 | 17 | 18 | 19 | 21 | 22 | 23 | 29 | 39 => {
+        6 | 10 | 13 | 16..=23 | 29 | 39 => {
             dot_row_extra_quant(ty, row_payload, x)
         }
         8 => dot_row_q8_0(row_payload, x),
@@ -791,7 +792,7 @@ pub fn decode_row_to_f32(ty: u32, row_payload: &[u8], out: &mut [f32]) -> Result
                 out[i] = bf16_to_f32(h);
             }
         }
-        6 | 10 | 13 | 16 | 17 | 18 | 19 | 21 | 22 | 23 | 29 | 39 => {
+        6 | 10 | 13 | 16..=23 | 29 | 39 => {
             let (elements, bytes) = types::type_layout(ty)?;
             for (block, dst) in row_payload
                 .chunks_exact(bytes)
@@ -3120,6 +3121,7 @@ fn cuda_quant_symbol(ty: u32, device_resident: bool) -> Option<&'static [u8]> {
         (14, true) => Some(b"rbitnet_cuda_q6_k_matvec_device\0"),
         (0, false) => Some(b"rbitnet_cuda_f32_matvec\0"),
         (0, true) => Some(b"rbitnet_cuda_f32_matvec_device\0"),
+        (30, true) => Some(b"rbitnet_cuda_bf16_matvec_device\0"),
         (6, false) => Some(b"rbitnet_cuda_q5_0_matvec\0"),
         (6, true) => Some(b"rbitnet_cuda_q5_0_matvec_device\0"),
         (13, false) => Some(b"rbitnet_cuda_q5_k_matvec\0"),
@@ -3130,6 +3132,12 @@ fn cuda_quant_symbol(ty: u32, device_resident: bool) -> Option<&'static [u8]> {
         (35, true) => Some(b"rbitnet_cuda_tq2_0_matvec_device\0"),
         _ => None,
     }
+}
+
+pub(crate) fn cuda_device_quant_type_available(ty: u32) -> bool {
+    cuda_quant_symbol(ty, true)
+        .zip(load_cuda_quant_library())
+        .is_some_and(|(symbol, lib)| unsafe { lib.get::<CudaQuantMatvecFn>(symbol).is_ok() })
 }
 
 fn matvec_rows_cuda_quant_optional(
@@ -3173,7 +3181,7 @@ pub fn matvec_device_quant_optional(
     x: &[f32],
     ne1: usize,
 ) -> Option<Result<Vec<f32>>> {
-    if d_w.is_null() || !ggml_type_supports_cuda_quant(ty) {
+    if d_w.is_null() {
         return None;
     }
     let symbol = cuda_quant_symbol(ty, true)?;

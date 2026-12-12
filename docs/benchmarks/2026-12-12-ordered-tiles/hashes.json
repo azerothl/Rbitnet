@@ -1,0 +1,14 @@
+{
+  "native/cuda_quant/src/quant_matvec.cu": "754d0d879786e0b99738d01df1f299ec65cb0b5e60cb4eef43d51062ce263230",
+  "native/cuda_quant/src/gpt_full.cuh": "2b2e2b15e7690836868668f35c73d76796b082a7f835e5e73daa6d262315459b",
+  "native/cuda_quant/src/grouped_moe.cuh": "dd7bf183a1b0edb97b026cf4408ab749971db3dfb60ee28b2e2794ef975c4a64",
+  "native/cuda_quant/src/gpt_ordered_norm.cuh": "e2b773857818ce014c5ffd09a40b73b6808ecb739ce0fad90627fbc993ab2c6b",
+  "native/cuda_quant/src/gpt_prefill.cuh": "c096e9417c0eedfb60ff70bf47ccb969da464e87420a7863a6b5aea2aa71c9b9",
+  "native/cuda_quant/src/ordered_gemm.cuh": "d4566413e3ab03ea4f27f6fbcdb84aea61a0eb6dfbf2b3fbdfff81a736585476",
+  "native/cuda_quant/src/moe_mxfp4_tile.cuh": "d05f209db483945168aa29cac759ba0e321d5be15cce4ab394c6d2f0e97f74db",
+  "crates/bitnet-core/src/native/gpt_full.rs": "47ee81869936313c215e33a39e3df6cdb64a55bb70f299c75e0faae40de05df6",
+  "rbitnet-server.exe": "883d51735936fa97665ed36602672b44fd7bde573c722322a0ded6b0e7d3236d",
+  "rbitnet_cuda_quant64.dll": "18ab536dbf5974aaaef61bba0351afa333229780cc8c723391cc642f031344d3",
+  "tokenizer.json": "0614fe83cadab421296e664e1f48f4261fa8fef6e03e63bb75c20f38e37d07d3",
+  "llama-server.exe": "76879d7c484255deead3b62537b6ef74064affb0c9fe41f0eb74215982a53378"
+}

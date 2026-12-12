@@ -34,7 +34,11 @@ fn opt_in_ordered_gemm_matches_original_bits_all_formats_tails_and_f64() {
             vec![32, 96, 256, 288, 512]
         };
         for cols in columns {
-            for (rows, tokens) in [(3, 1), (9, 3), (13, 7), (17, 17)] {
+            let mut shapes = vec![(3, 1), (9, 3), (13, 7), (17, 17)];
+            if (ty == 6 && cols == 96) || (ty == 12 && cols == 256) {
+                shapes.extend([(512, 32), (512, 33), (513, 32)]);
+            }
+            for (rows, tokens) in shapes {
                 let rb = crate::ggml::ggml_row_size(ty, cols as u64).unwrap();
                 let mut p: Vec<u8> = (0..rows * rb).map(|i| (i * 37 + 19) as u8).collect();
                 if ty == 0 {
@@ -75,10 +79,12 @@ fn opt_in_ordered_gemm_matches_original_bits_all_formats_tails_and_f64() {
                 let x: Vec<f32> = (0..cols * tokens)
                     .map(|i| (i as f32 * 0.71).sin())
                     .collect();
-                let modes: Vec<u32> = if ty == 39 {
+                let modes: Vec<u32> = if rows >= 512 {
+                    vec![11]
+                } else if ty == 39 {
                     vec![0, 1, 2, 3]
                 } else {
-                    vec![0, 3]
+                    vec![0, 3, 5]
                 };
                 for mode in modes {
                     let mut got = vec![f32::NAN; rows * tokens];

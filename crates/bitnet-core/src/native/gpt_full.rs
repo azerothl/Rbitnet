@@ -409,7 +409,7 @@ impl GpuFull {
         }
         let block=if std::env::var("RBITNET_CUDA_GPT_PREFILL").as_deref()==Ok("1") {
             let count=std::env::var("RBITNET_CUDA_GPT_PREFILL_TOKENS").ok()
-                .and_then(|s| s.parse::<usize>().ok()).unwrap_or(16).clamp(1,32);
+                .and_then(|s| s.parse::<usize>().ok()).unwrap_or(16).clamp(1, if segmented { 32 } else { 512 });
             let tile=u32::from(std::env::var("RBITNET_CUDA_GPT_PREFILL_TILE").as_deref()==Ok("1"));
             if segmented {
                 (|| {
@@ -430,7 +430,15 @@ impl GpuFull {
                 let configure=unsafe{*lib.get::<ConfigureBlock>(b"rbitnet_cuda_gpt_configure_prefill\0").ok()?};
                 let capacity=unsafe{*lib.get::<BlockCapacity>(b"rbitnet_cuda_gpt_prefill_capacity\0").ok()?};
                 let prefill=unsafe{*lib.get::<BlockStep>(b"rbitnet_cuda_gpt_full_prefill\0").ok()?};
-                if unsafe{configure(context as *mut c_void,count as u32,tile)}!=0 {return None;}
+                // Older libraries reject large blocks. Retry smaller workspaces on
+                // allocation failure as well, before falling back to token execution.
+                let mut count = count.min(cfg.max_seq);
+                while unsafe { configure(context as *mut c_void, count as u32, tile) } != 0 {
+                    if count <= 32 {
+                        return None;
+                    }
+                    count = (count / 2).max(32);
+                }
                 let actual=unsafe{capacity(context as *mut c_void)}as usize;
                 if actual!=count {return None;}
                 Some(BlockKind::Fixed(BlockApi{prefill,capacity:actual}))
@@ -943,10 +951,12 @@ mod tests {
                 2.0,
             ],
         ];
-        for raw in cases {
+        let wide = cases.iter().map(|row| row.iter().copied().cycle().take(32).collect::<Vec<_>>());
+        for raw in cases.iter().cloned().chain(wide) {
             for biased in [false, true] {
-                for used in [1, 3, 5] {
-                    let bias = [-1.0, 2.0, -3.0, 0.0, 2.0];
+                for used in [1, 3, 4, raw.len()] {
+                    let bias: Vec<_> = [-1.0, 2.0, -3.0, 0.0, 2.0]
+                        .into_iter().cycle().take(raw.len()).collect();
                     let selection: Vec<_> = raw
                         .iter()
                         .enumerate()

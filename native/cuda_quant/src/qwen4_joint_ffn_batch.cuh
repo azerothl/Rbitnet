@@ -1,0 +1,259 @@
+// SPDX-License-Identifier: MIT
+// The joint FFN chunk keeps one ordered warp dot per output and token.
+#include <cstdlib>
+#include <cstring>
+#include "iquant_reused_row.cuh"
+
+namespace {
+constexpr unsigned joint_batch_slots = joint_threads / joint_warp;
+static_assert(joint_batch_slots == 8);
+
+struct JointBatchWorkspace {
+    float *cells;
+    size_t stride, routed_offset, scores_offset, probabilities_offset, ids_offset;
+
+    __device__ float *activation(unsigned token) const { return cells + size_t(token) * stride; }
+    __device__ float *routed(unsigned token) const { return activation(token) + routed_offset; }
+    __device__ float *scores(unsigned token) const { return activation(token) + scores_offset; }
+    __device__ float *probabilities(unsigned token) const {
+        return activation(token) + probabilities_offset;
+    }
+    __device__ unsigned *ids(unsigned token) const {
+        return reinterpret_cast<unsigned *>(activation(token) + ids_offset);
+    }
+};
+}
+
+#include "qwen4_joint_ffn_grouped.cuh"
+
+namespace {
+__global__ void qwen4_batch_router(
+    const float *router, const float *shared_router, const float *router_bias,
+    unsigned width, unsigned experts, const float *inputs, JointBatchWorkspace workspace) {
+    const unsigned token = blockIdx.y;
+    qwen4_joint_score_row(router, shared_router, router_bias, width, experts,
+        inputs + size_t(token) * width, workspace.scores(token));
+}
+
+__global__ void qwen4_batch_routes(unsigned experts, float scale, JointBatchWorkspace workspace) {
+    const unsigned token = blockIdx.x;
+    qwen4_joint_select_routes(workspace.scores(token), experts, joint_batch_slots, scale,
+        workspace.ids(token), workspace.probabilities(token));
+}
+
+template<unsigned type>
+__global__ void qwen4_batch_routed_gate_up(const RbitnetIqCodebooks *codebooks,
+    const uint8_t *gate, const uint8_t *up, size_t row_bytes, unsigned width,
+    unsigned hidden, const float *inputs, JointBatchWorkspace workspace) {
+    const unsigned row = blockIdx.x * joint_batch_slots + threadIdx.x / joint_warp;
+    if (row >= hidden) return;
+    const unsigned slot = blockIdx.y;
+    const unsigned token = blockIdx.z;
+    const unsigned expert = workspace.ids(token)[slot];
+    const size_t offset = (size_t(expert) * hidden + row) * row_bytes;
+    const float *input = inputs + size_t(token) * width;
+    const float g = iq_row_dot<type>(*codebooks, gate + offset, input, width);
+    const float u = iq_row_dot<type>(*codebooks, up + offset, input, width);
+    if (threadIdx.x % joint_warp == 0) {
+        workspace.activation(token)[size_t(slot) * hidden + row] = (g / (1.0f + expf(-g))) * u;
+    }
+}
+
+template<unsigned type>
+__global__ void qwen4_batch_routed_down(const RbitnetIqCodebooks *codebooks,
+    const uint8_t *down, size_t row_bytes, unsigned width, unsigned hidden,
+    JointBatchWorkspace workspace) {
+    __shared__ float contributions[joint_batch_slots];
+    const unsigned token = blockIdx.y;
+    const unsigned row = blockIdx.x;
+    const unsigned slot = threadIdx.x / joint_warp;
+    const unsigned expert = workspace.ids(token)[slot];
+    const size_t offset = (size_t(expert) * width + row) * row_bytes;
+    const float *input = workspace.activation(token) + size_t(slot) * hidden;
+    const float value = iq_row_dot<type>(*codebooks, down + offset, input, hidden);
+    if (threadIdx.x % joint_warp == 0) {
+        contributions[slot] = __fmul_rn(workspace.probabilities(token)[slot], value);
+    }
+    __syncthreads();
+    if (threadIdx.x == 0) {
+        float sum = 0.0f;
+        // Match the scalar expert ordering, including multiplication rounding.
+        for (unsigned i = 0; i < joint_batch_slots; ++i) sum = __fadd_rn(sum, contributions[i]);
+        workspace.routed(token)[row] = sum;
+    }
+}
+
+__global__ void qwen4_batch_shared_gate_up(const uint8_t *gate, const uint8_t *up,
+    size_t row_bytes, unsigned width, unsigned hidden, const float *inputs,
+    JointBatchWorkspace workspace) {
+    const unsigned row = blockIdx.x * joint_batch_slots + threadIdx.x / joint_warp;
+    if (row >= hidden) return;
+    const unsigned token = blockIdx.y;
+    const float *input = inputs + size_t(token) * width;
+    const size_t offset = size_t(row) * row_bytes;
+    const float g = quant_row_dot<QuantKind::Q8_0>(gate + offset, input, width);
+    const float u = quant_row_dot<QuantKind::Q8_0>(up + offset, input, width);
+    if (threadIdx.x % joint_warp == 0) {
+        workspace.activation(token)[row] = (g / (1.0f + expf(-g))) * u;
+    }
+}
+
+__global__ void qwen4_batch_shared_down(const uint8_t *down, size_t row_bytes,
+    unsigned width, unsigned hidden, unsigned experts, JointBatchWorkspace workspace,
+    float *outputs) {
+    const unsigned row = blockIdx.x * joint_batch_slots + threadIdx.x / joint_warp;
+    if (row >= width) return;
+    const unsigned token = blockIdx.y;
+    const float value = quant_row_dot<QuantKind::Q8_0>(down + size_t(row) * row_bytes,
+        workspace.activation(token), hidden);
+    if (threadIdx.x % joint_warp == 0) {
+        outputs[size_t(token) * width + row] = __fadd_rn(workspace.routed(token)[row],
+            __fmul_rn(workspace.scores(token)[experts], value));
+    }
+}
+
+bool qwen4_joint_batch_supported(const RbitnetQwen4FfnDescriptor &descriptor,
+    const JointFfnPlan &plan) {
+    return descriptor.config.selected == joint_batch_slots
+        && descriptor.matrices[2].type == descriptor.matrices[3].type
+        && plan.gate_kind == QuantKind::Q8_0 && plan.up_kind == QuantKind::Q8_0
+        && plan.down_kind == QuantKind::Q8_0;
+}
+
+template<unsigned Type>
+void launch_qwen4_grouped_gate_up(Qwen4GroupedMode mode, unsigned blocks, cudaStream_t stream,
+    const RbitnetIqCodebooks *codebooks, const uint8_t *gate, const uint8_t *up,
+    size_t row_bytes, unsigned width, unsigned hidden, const float *inputs,
+    JointBatchWorkspace workspace, const unsigned *tile_count, const Qwen4ExpertTile *tiles) {
+    const bool paired = mode.tile & grouped_fused_gate_up_flag;
+#define RBITNET_LAUNCH_GROUPED_GATE(Capacity, Paired) \
+    qwen4_grouped_gate_up<Type, Capacity, Paired><<<blocks, joint_threads, 0, stream>>>( \
+        codebooks, gate, up, row_bytes, width, hidden, inputs, workspace, tile_count, \
+        reinterpret_cast<const Qwen4ExpertTileStorage<Capacity> *>(tiles))
+    if ((mode.tile & grouped_tile_count_mask) == 8) {
+        if (paired) {
+            RBITNET_LAUNCH_GROUPED_GATE(8, true);
+        } else {
+            RBITNET_LAUNCH_GROUPED_GATE(8, false);
+        }
+    } else if (paired) {
+        RBITNET_LAUNCH_GROUPED_GATE(4, true);
+    } else {
+        RBITNET_LAUNCH_GROUPED_GATE(4, false);
+    }
+#undef RBITNET_LAUNCH_GROUPED_GATE
+}
+
+template<unsigned Type, unsigned RowsPerCta>
+void launch_qwen4_grouped_down(Qwen4GroupedMode mode, unsigned blocks, cudaStream_t stream,
+    const RbitnetIqCodebooks *codebooks, const uint8_t *down, size_t row_bytes,
+    unsigned width, unsigned hidden, JointBatchWorkspace workspace,
+    const unsigned *tile_count, const Qwen4ExpertTile *tiles) {
+    constexpr unsigned threads = RowsPerCta * joint_warp;
+    if ((mode.tile & grouped_tile_count_mask) == 8) {
+        qwen4_grouped_down<Type, RowsPerCta, 8><<<blocks, threads, 0, stream>>>(
+            codebooks, down, row_bytes, width, hidden, workspace, tile_count,
+            reinterpret_cast<const Qwen4WideExpertTile *>(tiles));
+    } else {
+        qwen4_grouped_down<Type, RowsPerCta, 4><<<blocks, threads, 0, stream>>>(
+            codebooks, down, row_bytes, width, hidden, workspace, tile_count, tiles);
+    }
+}
+
+bool enqueue_qwen4_joint_batch(const RbitnetQwen4FfnDescriptor &descriptor,
+    size_t routed_offset, const float *inputs, float *outputs, float *scratch,
+    size_t stride, unsigned tokens, cudaStream_t stream) {
+    const auto &c = descriptor.config;
+    const auto *m = descriptor.matrices;
+    const size_t scores = routed_offset + c.width;
+    const size_t probabilities = scores + c.experts + 1;
+    const JointBatchWorkspace workspace = {
+        scratch, stride, routed_offset, scores, probabilities, probabilities + c.selected,
+    };
+    const dim3 router_grid((c.experts + joint_batch_slots) / joint_batch_slots, tokens);
+    qwen4_batch_router<<<router_grid, joint_threads, 0, stream>>>(
+        static_cast<const float *>(m[0].weights), static_cast<const float *>(m[1].weights),
+        descriptor.router_bias, c.width, c.experts, inputs, workspace);
+    qwen4_batch_routes<<<tokens, joint_threads, 0, stream>>>(c.experts, c.expert_scale, workspace);
+    const auto grouped = qwen4_grouped_mode(c, tokens);
+    unsigned *tile_count = nullptr;
+    Qwen4ExpertTile *tiles = nullptr;
+    if (grouped.tile) {
+        tile_count = reinterpret_cast<unsigned *>(scratch + stride * tokens);
+        tiles = reinterpret_cast<Qwen4ExpertTile *>(tile_count + 1);
+        qwen4_grouped_schedule<<<1, joint_threads, 0, stream>>>(
+            workspace, tokens, c.experts, grouped.tile, tile_count, tiles);
+    }
+
+    const dim3 gate_grid((c.routed_hidden + joint_batch_slots - 1) / joint_batch_slots,
+        joint_batch_slots, tokens);
+    const auto *routed_gate = static_cast<const uint8_t *>(m[2].weights);
+    const auto *routed_up = static_cast<const uint8_t *>(m[3].weights);
+#define RBITNET_QWEN4_BATCH_GATE_UP(id) \
+    case id: \
+        if (grouped.gate) { \
+            launch_qwen4_grouped_gate_up<id>(grouped, qwen4_grouped_grid_blocks(c.routed_hidden, tokens), \
+                stream, descriptor.codebooks, routed_gate, routed_up, m[2].row_bytes, c.width, \
+                c.routed_hidden, inputs, workspace, tile_count, tiles); \
+        } else { \
+            qwen4_batch_routed_gate_up<id><<<gate_grid, joint_threads, 0, stream>>>( \
+                descriptor.codebooks, routed_gate, routed_up, m[2].row_bytes, c.width, \
+                c.routed_hidden, inputs, workspace); \
+        } \
+        break
+    switch (m[2].type) {
+        RBITNET_QWEN4_BATCH_GATE_UP(16);
+        RBITNET_QWEN4_BATCH_GATE_UP(17);
+        RBITNET_QWEN4_BATCH_GATE_UP(18);
+        RBITNET_QWEN4_BATCH_GATE_UP(22);
+        default: return false;
+    }
+#undef RBITNET_QWEN4_BATCH_GATE_UP
+
+    const dim3 down_grid(c.width, tokens);
+    const auto *routed_down = static_cast<const uint8_t *>(m[4].weights);
+    static const bool narrow_down = [] {
+        const char *warps = std::getenv("RBITNET_QWEN4_CUDA_GROUPED_DOWN_WARPS");
+        return warps && std::strcmp(warps, "4") == 0;
+    }();
+#define RBITNET_QWEN4_BATCH_DOWN(id) \
+    case id: \
+        if (grouped.down && narrow_down) { \
+            launch_qwen4_grouped_down<id, 4>(grouped, qwen4_grouped_grid_blocks(c.width, tokens), \
+                stream, descriptor.codebooks, routed_down, m[4].row_bytes, c.width, c.routed_hidden, \
+                workspace, tile_count, tiles); \
+        } else if (grouped.down) { \
+            launch_qwen4_grouped_down<id, joint_batch_slots>(grouped, \
+                qwen4_grouped_grid_blocks(c.width, tokens), stream, descriptor.codebooks, routed_down, \
+                m[4].row_bytes, c.width, c.routed_hidden, workspace, tile_count, tiles); \
+        } else { \
+            qwen4_batch_routed_down<id><<<down_grid, joint_threads, 0, stream>>>( \
+                descriptor.codebooks, routed_down, m[4].row_bytes, c.width, c.routed_hidden, workspace); \
+        } \
+        break
+    switch (m[4].type) {
+        RBITNET_QWEN4_BATCH_DOWN(16);
+        RBITNET_QWEN4_BATCH_DOWN(17);
+        RBITNET_QWEN4_BATCH_DOWN(18);
+        RBITNET_QWEN4_BATCH_DOWN(22);
+        default: return false;
+    }
+#undef RBITNET_QWEN4_BATCH_DOWN
+    if (grouped.down) {
+        const dim3 reduce_grid((c.width + joint_threads - 1) / joint_threads, tokens);
+        qwen4_grouped_reduce<<<reduce_grid, joint_threads, 0, stream>>>(workspace, c.width, c.routed_hidden);
+    }
+
+    // Shared intermediates overwrite the completed routed gate/up workspace.
+    const dim3 shared_gate_grid((size_t(c.shared_hidden) + joint_batch_slots - 1)
+        / joint_batch_slots, tokens);
+    qwen4_batch_shared_gate_up<<<shared_gate_grid, joint_threads, 0, stream>>>(
+        static_cast<const uint8_t *>(m[5].weights), static_cast<const uint8_t *>(m[6].weights),
+        m[5].row_bytes, c.width, c.shared_hidden, inputs, workspace);
+    const dim3 shared_down_grid((c.width + joint_batch_slots - 1) / joint_batch_slots, tokens);
+    qwen4_batch_shared_down<<<shared_down_grid, joint_threads, 0, stream>>>(
+        static_cast<const uint8_t *>(m[7].weights), m[7].row_bytes, c.width,
+        c.shared_hidden, c.experts, workspace, outputs);
+    return cudaGetLastError() == cudaSuccess;
+}
+}

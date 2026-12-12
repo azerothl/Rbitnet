@@ -15,7 +15,10 @@ struct GptBlockWorkspace {
     float *probabilities=nullptr,*all_logits=nullptr,*all_maxima=nullptr,*all_maximum=nullptr;
     unsigned *ids=nullptr,*all_ids=nullptr,*all_tokens=nullptr;
     std::unique_ptr<MoeGroupedWorkspace> moe;
-    cudaGraph_t graphs[2][3][33]={};cudaGraphExec_t executable[2][3][33]={};
+    // Bound graph caching even when many different long prompt tails arrive.
+    static constexpr unsigned full_slot = 33;
+    cudaGraph_t graphs[2][3][full_slot+1]={};
+    cudaGraphExec_t executable[2][3][full_slot+1]={};
     ~GptBlockWorkspace() {
         if(runtime)cudaStreamSynchronize(runtime->stream);
         for(auto &all:executable)for(auto &mode:all)for(auto e:mode)if(e)cudaGraphExecDestroy(e);
@@ -30,7 +33,7 @@ struct GptBlockWorkspace {
         return true;
     }
     bool init(ResidentGpt *r,unsigned count,unsigned tile_mode) {
-        if(!r || r->segmented || !count || count>32 || tile_mode>1 || r->layers.empty())return false;
+        if(!r || r->segmented || !count || count>moe_max_tokens || tile_mode>1 || r->layers.empty())return false;
         runtime=r;capacity=count;tile=tile_mode;
         auto *first=static_cast<ResidentMoe*>(r->layers[0].moe);
         if(!first || first->dynamic)return false;
@@ -42,14 +45,20 @@ struct GptBlockWorkspace {
         moe=std::unique_ptr<MoeGroupedWorkspace>(new(std::nothrow) MoeGroupedWorkspace);
         if(!moe || !moe->init(first,count))return false;
         const auto &c=r->cfg;const size_t qs=size_t(count)*c.heads*c.head_dim,ks=size_t(count)*c.kv_heads*c.head_dim;
-        const size_t heads=size_t(count)*((c.vocab+255)/256);
+        // Long prompts only need the final logits. Reserve the per-position
+        // output buffers lazily for verification, outside graph capture.
+        if (count <= 32 && !reserve_verification()) return false;
         return alloc(x,size_t(count)*c.embd) && alloc(h,size_t(count)*c.embd)
             && alloc(q,qs) && alloc(k,ks) && alloc(v,ks) && alloc(attn,qs)
             && alloc(projection,size_t(count)*c.embd) && alloc(router,size_t(count)*c.experts)
             && alloc(ids,size_t(count)*c.used) && alloc(probabilities,size_t(count)*c.used)
-            && alloc(all_logits,size_t(count)*c.vocab) && alloc(all_maxima,heads)
-            && alloc(all_ids,heads) && alloc(all_maximum,count) && alloc(all_tokens,count)
             && (!c.split || alloc(scratch,size_t(count)*c.heads*((c.capacity+attention_tile-1)/attention_tile)*(c.head_dim+2)));
+    }
+    bool reserve_verification() {
+        const size_t heads=size_t(capacity)*((runtime->cfg.vocab+255)/256);
+        return (all_logits || alloc(all_logits,size_t(capacity)*runtime->cfg.vocab))
+            && (all_maxima || alloc(all_maxima,heads)) && (all_ids || alloc(all_ids,heads))
+            && (all_maximum || alloc(all_maximum,capacity)) && (all_tokens || alloc(all_tokens,capacity));
     }
     void matrix(const RbitnetLlamaMatrix &m,const float *input,float *output,unsigned count) {
         QuantKind kind;resident_kind(m.type,kind);
@@ -81,10 +90,10 @@ struct GptBlockWorkspace {
             else resident_attention<<<dim3(c.heads,count),128,size_t(c.capacity)*sizeof(float),stream>>>(r->keys[il],r->values[il],q,r->position,c.kv_heads,c.heads,c.head_dim,window,scale,attn,l.sinks);
             matrix(l.out,attn,projection,count);bias(projection,l.out_bias,c.embd,count);
             norm(x,l.ffn_norm,h,count,projection);
-            if(c.ordered && l.router.type==0)gpt_router_matrix_ordered<<<dim3((c.experts+7)/8,count),256,0,stream>>>(static_cast<const float*>(l.router.weights),l.router.row_bytes,h,c.embd,c.experts,c.ordered,router);
+            if(c.ordered && l.router.type==0)launch_gpt_router_matrix(l.router,h,c.embd,c.experts,c.ordered,count,router,stream);
             else matrix(l.router,h,router,count);
             bias(router,l.router_bias,c.experts,count);
-            gpt_router<<<count,1,0,stream>>>(router,l.selection_bias,c.experts,c.used,c.weight_scale,ids,probabilities,c.ordered!=0);
+            gpt_router<<<count,gpt_router_threads(c.experts),0,stream>>>(router,l.selection_bias,c.experts,c.used,c.weight_scale,ids,probabilities,c.ordered!=0);
             auto *source=static_cast<ResidentMoe*>(l.moe);const auto previous=source->stream;
             source->stream=stream;moe->source=source;
             const bool okay=moe->enqueue(h,ids,probabilities,projection,count,tile);
@@ -118,13 +127,15 @@ int gpt_prefill_impl(void *context,const float *embeddings,unsigned pos,unsigned
     if(!r || !b || !embeddings || !count || count>b->capacity || mode>2
         || pos>=r->cfg.capacity || count>r->cfg.capacity-pos || (mode==1 && !logits)
         || (mode==2 && !tokens) || (all && !mode))return 1;
+    if(all && !b->reserve_verification())return 3;
     if(pos==0)r->filled=0;if(pos!=r->filled || r->token_started)return 2;
     r->output_ready=false;
     NativeCallCompletion completion(r->stream);
     if(cudaMemcpyAsync(b->x,embeddings,size_t(count)*r->cfg.embd*sizeof(float),cudaMemcpyHostToDevice,r->stream)!=cudaSuccess
         || cudaMemcpyAsync(r->position,&pos,sizeof(pos),cudaMemcpyHostToDevice,r->stream)!=cudaSuccess)return 3;
-    if(r->cfg.graphs) {
-        auto &graph=b->graphs[all][mode][count];auto &exec=b->executable[all][mode][count];
+    if(r->cfg.graphs && (count<=32 || count==b->capacity)) {
+        const unsigned slot=count<=32?count:GptBlockWorkspace::full_slot;
+        auto &graph=b->graphs[all][mode][slot];auto &exec=b->executable[all][mode][slot];
         if(!exec) {
             if(cudaStreamBeginCapture(r->stream,cudaStreamCaptureModeThreadLocal)!=cudaSuccess)return 4;
             if(!b->enqueue(count,mode,all) || cudaStreamEndCapture(r->stream,&graph)!=cudaSuccess
@@ -143,9 +154,13 @@ extern "C" {
 // Configure once before inference. An explicit refusal retains the serial graph.
 int rbitnet_cuda_gpt_configure_prefill(void *context,unsigned capacity,unsigned tile) {
     auto *r=static_cast<ResidentGpt*>(context);
-    if(!r || r->segmented || r->filled || r->token_started || r->block || !capacity || capacity>32 || tile>1)return 1;
+    if(!r || r->segmented || r->filled || r->token_started || r->block || !capacity || capacity>moe_max_tokens || tile>1)return 1;
     auto *b=new(std::nothrow) GptBlockWorkspace;if(!b)return 2;
-    if(!b->init(r,capacity,tile)) {delete b;return 2;}
+    if(!b->init(r,capacity,tile)) {
+        delete b;
+        if(cudaPeekAtLastError()==cudaErrorMemoryAllocation)cudaGetLastError();
+        return 2;
+    }
     r->block=b;return 0;
 }
 unsigned rbitnet_cuda_gpt_prefill_capacity(void *context) {

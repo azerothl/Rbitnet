@@ -13,6 +13,7 @@ __global__ void gpt_norm_staged(float *x,const float *weights,float epsilon,unsi
     __syncthreads();
     if(!threadIdx.x) {
         float total=0;
+        #pragma unroll 16
         for(unsigned i=0;i<n;i++)total=__fadd_rn(total,squared[i]);
         inv=1.0f/sqrtf(total/float(n)+epsilon);
     }

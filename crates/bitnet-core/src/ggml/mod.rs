@@ -9,8 +9,9 @@ pub(crate) mod simd;
 mod types;
 
 pub use dequant::tensor_to_f32;
+pub(crate) use iq::cuda_iquant_codebooks;
 pub(crate) use quant_dot::{
-    i2s_scale, matvec_device_i2s_batch_optional, matvec_device_i2s_optional,
+    cuda_device_quant_type_available, i2s_scale, matvec_device_i2s_batch_optional, matvec_device_i2s_optional,
     matvec_device_quant_batch_optional,
 };
 pub use quant_dot::{

@@ -2,9 +2,11 @@
 
 mod bitnet_meta;
 mod parse;
+mod split;
 
 pub use bitnet_meta::LlamaHyperParams;
 pub use parse::{GgufArchive, GgufTensorInfo, GgufValue};
+pub(crate) use split::open_qwen4_ple_shard;
 
 use std::fs::File;
 use std::path::Path;

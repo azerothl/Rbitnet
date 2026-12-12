@@ -93,10 +93,12 @@ fn gpt_block_all_positions_modes_tails_f64_and_prefix_continuation() {
             assert!(!serial.ptr.is_null() && !block.ptr.is_null());
             assert_eq!(unsafe { capacity(block.ptr) }, 0);
             assert_ne!(unsafe { configure(block.ptr, 0, tile) }, 0);
-            assert_ne!(unsafe { configure(block.ptr, 33, tile) }, 0);
+            assert_ne!(unsafe { configure(block.ptr, 513, tile) }, 0);
             assert_ne!(unsafe { configure(block.ptr, 16, 2) }, 0);
-            assert_eq!(unsafe { configure(block.ptr, 32, tile) }, 0);
-            assert_eq!(unsafe { capacity(block.ptr) }, 32);
+            let wide = ty == 39 && graphs == 1 && split == 1 && tile == 0;
+            let block_size = if wide { 128 } else { 32 };
+            assert_eq!(unsafe { configure(block.ptr, block_size, tile) }, 0);
+            assert_eq!(unsafe { capacity(block.ptr) }, block_size);
             assert_ne!(unsafe { configure(block.ptr, 32, tile) }, 0);
             let positions = if (ty == 0 || ty == 39) && graphs == 1 && split == 1 {
                 263
@@ -145,7 +147,7 @@ fn gpt_block_all_positions_modes_tails_f64_and_prefix_continuation() {
                     expected.push(out);
                 }
                 let mut pos = 0;
-                let chunks = [1, 7, 16, 32, 3];
+                let chunks = if wide { [1, 7, 16, 128, 111] } else { [1, 7, 16, 32, 3] };
                 let mut index = 0;
                 while pos < positions {
                     let count = chunks[index % chunks.len()].min(positions - pos);
@@ -183,7 +185,7 @@ fn gpt_block_all_positions_modes_tails_f64_and_prefix_continuation() {
                 // Expert-router ties have their separate lowest-ID rule.
                 let mut pos = 0;
                 while pos < positions {
-                    let count = 32.min(positions - pos);
+                    let count = (block_size as usize).min(positions - pos);
                     let mut tokens = vec![0; count];
                     assert_eq!(
                         unsafe {

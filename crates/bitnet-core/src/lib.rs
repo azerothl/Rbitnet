@@ -53,6 +53,7 @@ pub mod prefix_kv;
 pub mod prefix_kv_exec;
 pub mod qwen3;
 pub mod qwen35;
+mod qwen4;
 pub mod registry;
 pub mod sampling;
 pub mod scheduler;

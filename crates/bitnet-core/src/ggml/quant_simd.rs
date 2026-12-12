@@ -2,6 +2,9 @@
 use std::sync::OnceLock;
 
 #[cfg(target_arch = "x86_64")]
+use super::iq::{IQ4_NL, KVALUES_IQ4NL};
+
+#[cfg(target_arch = "x86_64")]
 macro_rules! dispatch {
     ($kernel:ident, $ty:expr, $row:expr, $x:expr) => {
         match $ty {
@@ -12,6 +15,7 @@ macro_rules! dispatch {
             12 => $kernel::<12>($row, $x),
             13 => $kernel::<13>($row, $x),
             14 => $kernel::<14>($row, $x),
+            IQ4_NL => $kernel::<IQ4_NL>($row, $x),
             39 => $kernel::<39>($row, $x),
             _ => unreachable!(),
         }
@@ -49,7 +53,7 @@ pub(super) fn dot(ty: u32, row: &[u8], x: &[f32]) -> Option<f32> {
     #[cfg(target_arch = "x86_64")]
     {
         let (elements, bytes) = super::types::type_layout(ty).ok()?;
-        if !matches!(ty, 0 | 2 | 6 | 8 | 12 | 13 | 14 | 39)
+        if !matches!(ty, 0 | 2 | 6 | 8 | 12 | 13 | 14 | IQ4_NL | 39)
             || x.len() % elements != 0
             || row.len() != (x.len() / elements).checked_mul(bytes)?
         {
@@ -81,7 +85,11 @@ unsafe fn dot_avx2<const TY: u32>(row: &[u8], x: &[f32]) -> f32 {
         let bits = std::ptr::read_unaligned(row.as_ptr().add(p).cast::<u16>());
         _mm_cvtss_f32(_mm_cvtph_ps(_mm_cvtsi32_si128(i32::from(bits))))
     };
-    let magnitudes = _mm_setr_epi8(0, 1, 2, 3, 4, 6, 8, 12, 0, -1, -2, -3, -4, -6, -8, -12);
+    let magnitudes = if ty == IQ4_NL {
+        _mm_loadu_si128(KVALUES_IQ4NL.as_ptr().cast())
+    } else {
+        _mm_setr_epi8(0, 1, 2, 3, 4, 6, 8, 12, 0, -1, -2, -3, -4, -6, -8, -12)
+    };
     let accumulate = |weights: __m256, offset: usize, accumulator: &mut __m256| {
         *accumulator = _mm256_fmadd_ps(
             weights,
@@ -104,9 +112,9 @@ unsafe fn dot_avx2<const TY: u32>(row: &[u8], x: &[f32]) -> f32 {
             }
             return sum;
         }
-        2 | 6 | 8 | 39 => {
+        2 | 6 | 8 | IQ4_NL | 39 => {
             let bytes = match ty {
-                2 => 18,
+                2 | IQ4_NL => 18,
                 6 => 22,
                 8 => 34,
                 _ => 17,
@@ -138,7 +146,7 @@ unsafe fn dot_avx2<const TY: u32>(row: &[u8], x: &[f32]) -> f32 {
                     continue;
                 }
                 let offset = match ty {
-                    2 => 2,
+                    2 | IQ4_NL => 2,
                     6 => 6,
                     _ => 1,
                 };
@@ -158,7 +166,7 @@ unsafe fn dot_avx2<const TY: u32>(row: &[u8], x: &[f32]) -> f32 {
                             },
                             mask,
                         );
-                        let integers = if ty == 39 {
+                        let integers = if matches!(ty, IQ4_NL | 39) {
                             _mm256_cvtepi8_epi32(_mm_shuffle_epi8(magnitudes, q))
                         } else {
                             let mut q = _mm256_cvtepu8_epi32(q);
@@ -322,7 +330,11 @@ unsafe fn dot_avx512<const TY: u32>(row: &[u8], x: &[f32]) -> f32 {
         let bits = std::ptr::read_unaligned(row.as_ptr().add(p).cast::<u16>());
         _mm_cvtss_f32(_mm_cvtph_ps(_mm_cvtsi32_si128(i32::from(bits))))
     };
-    let magnitudes = _mm_setr_epi8(0, 1, 2, 3, 4, 6, 8, 12, 0, -1, -2, -3, -4, -6, -8, -12);
+    let magnitudes = if ty == IQ4_NL {
+        _mm_loadu_si128(KVALUES_IQ4NL.as_ptr().cast())
+    } else {
+        _mm_setr_epi8(0, 1, 2, 3, 4, 6, 8, 12, 0, -1, -2, -3, -4, -6, -8, -12)
+    };
     let accumulate = |weights: __m512, offset: usize, accumulator: &mut __m512| {
         *accumulator = _mm512_fmadd_ps(
             weights,
@@ -345,9 +357,9 @@ unsafe fn dot_avx512<const TY: u32>(row: &[u8], x: &[f32]) -> f32 {
             }
             return sum;
         }
-        2 | 6 | 8 | 39 => {
+        2 | 6 | 8 | IQ4_NL | 39 => {
             let bytes = match ty {
-                2 => 18,
+                2 | IQ4_NL => 18,
                 6 => 22,
                 8 => 34,
                 _ => 17,
@@ -379,7 +391,7 @@ unsafe fn dot_avx512<const TY: u32>(row: &[u8], x: &[f32]) -> f32 {
                     continue;
                 }
                 let offset = match ty {
-                    2 => 2,
+                    2 | IQ4_NL => 2,
                     6 => 6,
                     _ => 1,
                 };
@@ -399,7 +411,7 @@ unsafe fn dot_avx512<const TY: u32>(row: &[u8], x: &[f32]) -> f32 {
                             },
                             mask,
                         );
-                        let integers = if ty == 39 {
+                        let integers = if matches!(ty, IQ4_NL | 39) {
                             _mm512_cvtepi8_epi32(_mm_shuffle_epi8(magnitudes, q))
                         } else {
                             let mut q = _mm512_cvtepu8_epi32(q);
@@ -563,7 +575,7 @@ unsafe fn dot_avx512<const TY: u32>(row: &[u8], x: &[f32]) -> f32 {
 mod tests {
     #[test]
     fn packed_register_dots_match_independently_dequantized_weights() {
-        for ty in [0, 2, 6, 8, 12, 13, 14, 39] {
+        for ty in [0, 2, 6, 8, 12, 13, 14, 20, 39] {
             let (block, bytes) = super::super::types::type_layout(ty).unwrap();
             let n = if ty == 0 { 1024 } else { block * 4 };
             let mut payload: Vec<u8> = (0..n / block * bytes)
