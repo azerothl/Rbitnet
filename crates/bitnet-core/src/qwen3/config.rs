@@ -39,7 +39,10 @@ fn metadata_f32(md: &std::collections::HashMap<String, GgufValue>, key: &str) ->
     })
 }
 
-fn metadata_usize(md: &std::collections::HashMap<String, GgufValue>, key: &str) -> Option<usize> {
+pub(super) fn metadata_usize(
+    md: &std::collections::HashMap<String, GgufValue>,
+    key: &str,
+) -> Option<usize> {
     metadata_i64(md, key).and_then(|v| usize::try_from(v).ok())
 }
 
