@@ -17,6 +17,9 @@ use crate::ggml::dequant::{
 use crate::ggml::types;
 use crate::gguf::{GgufArchive, GgufTensorInfo};
 
+#[cfg(target_arch = "x86_64")]
+mod q8_avx512;
+
 const QK_K: usize = 256;
 const QK4_0: usize = 32;
 
@@ -2314,8 +2317,25 @@ fn matvec_rows_batch(
                     let chunk_end = (chunk_start + chunk_rows).min(ne1);
                     let rows = chunk_end - chunk_start;
                     let mut block = vec![0.0f32; rows * n_tokens];
+                    #[cfg(target_arch = "x86_64")]
+                    let filled = if ty == 8 {
+                        q8_avx512::fill(
+                            &payload[chunk_start * row_bytes..chunk_end * row_bytes],
+                            ne0,
+                            xs,
+                            n_tokens,
+                            &mut block,
+                        )
+                    } else {
+                        0
+                    };
+                    #[cfg(not(target_arch = "x86_64"))]
+                    let filled = 0;
+                    if filled == rows {
+                        return Ok((chunk_start, block));
+                    }
                     let mut dense = vec![0.0f32; ne0];
-                    for (local, row) in (chunk_start..chunk_end).enumerate() {
+                    for (local, row) in (chunk_start..chunk_end).enumerate().skip(filled) {
                         let w = &payload[row * row_bytes..row * row_bytes + row_bytes];
                         let dots = &mut block[local * n_tokens..local * n_tokens + n_tokens];
                         dots_for_weight_row(ty, w, xs, n_tokens, ne0, &mut dense, dots)?;
@@ -3065,6 +3085,16 @@ fn matvec_rows_parallel_original(
                     }
                     let chunk_end = (chunk_start + chunk_rows).min(ne1);
                     let mut y = vec![0.0f32; chunk_end - chunk_start];
+                    #[cfg(target_arch = "x86_64")]
+                    if ty == 8
+                        && super::quant_simd::fill_q8_rows(
+                            &payload[chunk_start * row_bytes..chunk_end * row_bytes],
+                            x,
+                            &mut y,
+                        )
+                    {
+                        return Ok((chunk_start, y));
+                    }
                     for (local, o) in (chunk_start..chunk_end).enumerate() {
                         let row_start = o * row_bytes;
                         let row = &payload[row_start..row_start + row_bytes];

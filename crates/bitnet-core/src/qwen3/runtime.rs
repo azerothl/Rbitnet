@@ -24,6 +24,8 @@ use crate::timings::PhaseTimings;
 
 use super::config::Qwen3Config;
 
+mod generation;
+
 #[derive(Clone)]
 struct LayerTensors {
     attn_norm: GgufTensorInfo,
@@ -702,25 +704,15 @@ impl Qwen3Runtime {
         }
         let prefill_ms = t_pf.elapsed().as_millis() as u64;
 
-        let eos_id = self.tokenizer.eos_token_id();
+        let stops = generation::stop_ids(&self.tokenizer, &self.archive.metadata, self.cfg.n_vocab);
         let t_dec = Instant::now();
-        let mut generated = Vec::new();
-        let mut rng = seeded_rng(sampling.seed);
-        let mut pos = prompt_ids.len();
-        let mut finish_reason = crate::timings::GenerationFinishReason::Length;
-        for _ in 0..max_tokens {
-            if inference_cancelled() {
-                return Err(BitNetError::Inference("inference cancelled".into()));
-            }
-            let next_id = sample_token(&logits, &sampling, &generated, &mut rng);
-            if Some(next_id) == eos_id {
-                finish_reason = crate::timings::GenerationFinishReason::Stop;
-                break;
-            }
-            generated.push(next_id);
-            logits = self.decode_one(next_id, pos)?;
-            pos += 1;
-        }
+        let (generated, finish_reason) = generation::complete(
+            logits,
+            max_tokens,
+            sampling,
+            &stops,
+            |token, step| self.decode_one(token, prompt_ids.len() + step),
+        )?;
         let decode_ms = t_dec.elapsed().as_millis() as u64;
         let text = self.tokenizer.decode_ids(&generated, true)?;
 
