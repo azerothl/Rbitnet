@@ -48,6 +48,34 @@ pub(crate) fn f32_accumulator_lanes() -> Option<usize> {
     None
 }
 
+/// Validate the whole Q8_0 band once, rather than rechecking the same
+/// geometry and CPU features for every row of a large vocabulary projection.
+#[cfg(target_arch = "x86_64")]
+pub(super) fn fill_q8_rows(payload: &[u8], x: &[f32], out: &mut [f32]) -> bool {
+    if x.is_empty() || !x.len().is_multiple_of(32) {
+        return false;
+    }
+    let bytes = (x.len() / 32) * 34;
+    if out.len().checked_mul(bytes) != Some(payload.len()) {
+        return false;
+    }
+    let Some(lanes) = f32_accumulator_lanes() else {
+        return false;
+    };
+    // SAFETY: exactly 34 bytes are available for every 32 activations.
+    // f32_accumulator_lanes checked the same CPU features as dot().
+    if lanes == 16 {
+        for (row, slot) in payload.chunks_exact(bytes).zip(out) {
+            *slot = unsafe { dot_avx512::<8>(row, x) };
+        }
+    } else {
+        for (row, slot) in payload.chunks_exact(bytes).zip(out) {
+            *slot = unsafe { dot_avx2::<8>(row, x) };
+        }
+    }
+    true
+}
+
 pub(super) fn dot(ty: u32, row: &[u8], x: &[f32]) -> Option<f32> {
     let lanes = f32_accumulator_lanes()?;
     #[cfg(target_arch = "x86_64")]
@@ -573,6 +601,33 @@ unsafe fn dot_avx512<const TY: u32>(row: &[u8], x: &[f32]) -> f32 {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn q8_bands_match_independent_row_dispatch_and_reject_truncation() {
+        let x: Vec<_> = (0..288).map(|i| (i as f32 * 0.39).sin()).collect();
+        let bytes = x.len() / 32 * 34;
+        let mut packed = vec![0u8; bytes * 17];
+        for (i, block) in packed.chunks_exact_mut(34).enumerate() {
+            let scale = (i as i32 % 31 - 15) as f32 * 0.00123;
+            block[..2].copy_from_slice(&half::f16::from_f32(scale).to_le_bytes());
+            for (j, q) in block[2..].iter_mut().enumerate() {
+                *q = (i * 17 + j * 61) as u8;
+            }
+        }
+        let mut out = vec![0.0; 17];
+        assert!(!super::fill_q8_rows(&packed[1..], &x, &mut out));
+        assert!(!super::fill_q8_rows(&packed, &x[1..], &mut out));
+        assert!(!super::fill_q8_rows(&packed, &[], &mut out));
+        let active = super::fill_q8_rows(&packed, &x, &mut out);
+        assert_eq!(active, super::f32_accumulator_lanes().is_some());
+        if active {
+            for (row, got) in packed.chunks_exact(bytes).zip(out) {
+                let want = super::dot(8, row, &x).unwrap();
+                assert_eq!(got.to_bits(), want.to_bits());
+            }
+        }
+    }
+
     #[test]
     fn packed_register_dots_match_independently_dequantized_weights() {
         for ty in [0, 2, 6, 8, 12, 13, 14, 20, 39] {
