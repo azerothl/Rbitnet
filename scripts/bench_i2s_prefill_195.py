@@ -4,11 +4,13 @@
 Expects rbitnet-server to be running with the BitNet I2_S GGUF on CPU.
 Calibrates two user prompts so the engine sees exactly --short-tokens and
 --long-tokens prompt tokens, then runs warmup + N measured greedy requests
-per prompt and records per-request prefill_ms (from /metrics counters),
+per prompt and records per-request prefill_ms and decode_ms (/metrics deltas),
 wall ms, completion tokens and the SHA-256 of the greedy text.
 
 Output: a JSON file with one row per request. Compare two runs (before /
-after) with compare_i2s_prefill_195.py.
+after) with compare_i2s_prefill_195.py. A complete --prompts-cache needs
+neither --base-text-file nor the optional tokenizers package. Use a single
+client with prefix caching disabled.
 """
 
 from __future__ import annotations
@@ -18,6 +20,7 @@ import hashlib
 import json
 import time
 import urllib.request
+import uuid
 
 
 def get(url: str) -> str:
@@ -109,17 +112,27 @@ def measure_once(base_url: str, model: str, prompt: str, max_tokens: int) -> dic
     )
     wall_ms = (time.perf_counter() - t0) * 1000.0
     after = get(f"{base_url}/metrics")
-    prefill_ms = metric_value(after, "rbitnet_inference_prefill_ms_sum") - metric_value(
-        before, "rbitnet_inference_prefill_ms_sum"
-    )
-    ttft_ms = metric_value(after, "rbitnet_inference_ttft_ms_sum") - metric_value(
-        before, "rbitnet_inference_ttft_ms_sum"
-    )
+
+    def delta(name: str) -> int:
+        value = metric_value(after, name) - metric_value(before, name)
+        if value < 0:
+            raise ValueError(f"{name} decreased during the request")
+        return value
+
+    if delta("rbitnet_inference_calls_total") != 1:
+        raise ValueError("expected one isolated inference per sample")
+    if delta("rbitnet_completion_tokens_total") != out["usage"]["completion_tokens"]:
+        raise ValueError("completion-token counter differs from HTTP usage")
+    if delta("rbitnet_core_prefix_cache_hits_total"):
+        raise ValueError("prefix reuse invalidates the cold-prefill measurement")
+
     text = out["choices"][0]["message"]["content"] or ""
     return {
         "wall_ms": round(wall_ms, 1),
-        "prefill_ms": prefill_ms,
-        "ttft_ms": ttft_ms,
+        "prefill_ms": delta("rbitnet_inference_prefill_ms_sum"),
+        "decode_ms": delta("rbitnet_inference_decode_ms_sum"),
+        "ttft_ms": delta("rbitnet_inference_ttft_ms_sum"),
+        "prompt_sha256": hashlib.sha256(prompt.encode("utf-8")).hexdigest(),
         "prompt_tokens": out["usage"]["prompt_tokens"],
         "completion_tokens": out["usage"]["completion_tokens"],
         "text_sha256": hashlib.sha256(text.encode("utf-8")).hexdigest(),
@@ -136,39 +149,43 @@ def main() -> None:
     parser.add_argument("--max-tokens", type=int, default=32)
     parser.add_argument("--short-tokens", type=int, default=61)
     parser.add_argument("--long-tokens", type=int, default=381)
-    parser.add_argument("--base-text-file", required=True)
+    parser.add_argument("--base-text-file")
     parser.add_argument("--tokenizer", default="models/bitnet-b158-2b/tokenizer.json")
     parser.add_argument("--prompts-cache")
     parser.add_argument("--label", required=True)
     parser.add_argument("--out", required=True)
     args = parser.parse_args()
 
-    base_text = open(args.base_text_file, encoding="utf-8-sig").read()
-    from tokenizers import Tokenizer
-
-    tokenizer = Tokenizer.from_file(args.tokenizer)
-    prompts: dict[str, str]
+    if args.runs < 1 or args.warmup < 0 or args.max_tokens < 1:
+        parser.error("runs and max-tokens must be positive; warmup cannot be negative")
+    prompts = {}
     if args.prompts_cache:
         try:
-            prompts = json.load(open(args.prompts_cache, encoding="utf-8"))
-            if prompts.get("short") and prompts.get("long"):
-                print(f"loaded cached prompts from {args.prompts_cache}")
-            else:
-                prompts = {}
-        except (OSError, ValueError):
-            prompts = {}
-    else:
-        prompts = {}
+            with open(args.prompts_cache, encoding="utf-8-sig") as fh:
+                prompts = json.load(fh)
+        except FileNotFoundError:
+            pass
+        if not isinstance(prompts, dict):
+            parser.error("prompt cache must contain a JSON object")
 
-    if not prompts.get("short"):
-        print(f"calibrating short prompt to {args.short_tokens} tokens…")
-        prompts["short"] = calibrate(args.base_url, args.model, base_text, args.short_tokens, tokenizer)
-    if not prompts.get("long"):
-        print(f"calibrating long prompt to {args.long_tokens} tokens…")
-        prompts["long"] = calibrate(args.base_url, args.model, base_text, args.long_tokens, tokenizer)
-    if args.prompts_cache:
-        with open(args.prompts_cache, "w", encoding="utf-8") as fh:
-            json.dump(prompts, fh, ensure_ascii=False, indent=2)
+    targets = {"short": args.short_tokens, "long": args.long_tokens}
+    missing = [k for k in targets if not isinstance(prompts.get(k), str) or not prompts[k]]
+    if missing:
+        if not args.base_text_file:
+            parser.error("calibration needs --base-text-file or a complete --prompts-cache")
+        from tokenizers import Tokenizer
+
+        with open(args.base_text_file, encoding="utf-8-sig") as fh:
+            base_text = fh.read()
+        tokenizer = Tokenizer.from_file(args.tokenizer)
+        for name in missing:
+            print(f"calibrating {name} prompt to {targets[name]} tokens…")
+            prompts[name] = calibrate(
+                args.base_url, args.model, base_text, targets[name], tokenizer
+            )
+        if args.prompts_cache:
+            with open(args.prompts_cache, "w", encoding="utf-8") as fh:
+                json.dump(prompts, fh, ensure_ascii=False, indent=2)
 
     rows = []
     for name in ("short", "long"):
@@ -179,7 +196,7 @@ def main() -> None:
             row = measure_once(args.base_url, args.model, prompts[name], args.max_tokens)
             row.update(label=args.label, fixture=name, run=run)
             rows.append(row)
-            decode_ms = row["wall_ms"] - row["prefill_ms"]
+            decode_ms = row["decode_ms"]
             print(
                 f"[{args.label}] {name} run {run}: prefill {row['prefill_ms']} ms, "
                 f"wall {row['wall_ms']} ms, decode {decode_ms:.0f} ms, "
@@ -187,7 +204,10 @@ def main() -> None:
             )
 
     with open(args.out, "w", encoding="utf-8") as fh:
-        json.dump({"label": args.label, "rows": rows}, fh, indent=2)
+        protocol = {"model": args.model, "temperature": 0, "max_tokens": args.max_tokens,
+                    "warmup": args.warmup, "runs": args.runs}
+        json.dump({"label": args.label, "capture_id": str(uuid.uuid4()),
+                   "protocol": protocol, "rows": rows}, fh, indent=2)
     print(f"wrote {args.out}")
 
 
