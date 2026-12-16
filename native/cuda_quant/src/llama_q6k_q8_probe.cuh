@@ -1,0 +1,325 @@
+// SPDX-License-Identifier: MIT
+
+struct Q6Q8ActivationGroup {
+    uint32_t words[4];
+    float scale;
+};
+
+__global__ void pack_q6k_probe_input(const float *input, Q6Q8ActivationGroup *quantized,
+                                    unsigned groups) {
+    const unsigned group = blockIdx.x * (blockDim.x / 16) + threadIdx.x / 16;
+    if (group < groups) pack_probe_group<16, 2>(input, quantized, groups, group, threadIdx.x % 16);
+}
+
+__device__ __forceinline__ uint32_t load_q6k_probe_word(const uint8_t *p) {
+    return uint32_t(*reinterpret_cast<const uint16_t *>(p))
+         | (uint32_t(*reinterpret_cast<const uint16_t *>(p + 2)) << 16);
+}
+
+__device__ __forceinline__ uint32_t unpack_q6k_probe_word(
+    const uint8_t *block, unsigned low_offset, unsigned high_offset,
+    unsigned low_shift, unsigned high_shift) {
+    const auto low = (load_q6k_probe_word(block + low_offset) >> low_shift) & 0x0f0f0f0fu;
+    const auto high = (load_q6k_probe_word(block + high_offset) >> high_shift) & 0x03030303u;
+    return __vsub4(low | (high << 4), 0x20202020u);
+}
+
+constexpr unsigned q6k_probe_token_tiles = 2;
+constexpr unsigned q6k_probe_tokens_per_warp = 8 * q6k_probe_token_tiles;
+constexpr unsigned q6k_probe_split_count = 4;
+
+template<bool split, unsigned token_tiles, unsigned shared_groups = 0>
+__device__ __forceinline__ void q6k_q8_probe_gemm_impl(const uint8_t *weights, size_t row_bytes,
+                                const Q6Q8ActivationGroup *activation, unsigned groups,
+                                unsigned rows, unsigned tokens, float *output,
+                                Q6Q8ActivationGroup *staged) {
+#if __CUDA_ARCH__ >= 800
+    const unsigned lane = threadIdx.x % 32;
+    const unsigned row_base = (blockIdx.x * 4 + threadIdx.x / 32) * 16;
+    if (row_base >= rows) return;
+    const unsigned group_lane = lane / 4;
+    const unsigned sub_lane = lane % 4;
+    const unsigned row0 = row_base + group_lane;
+    const unsigned row1 = row0 + 8;
+    const unsigned token_base = blockIdx.y * 8 * token_tiles;
+    const uint8_t *rowp0 = weights + size_t(row0) * row_bytes;
+    const uint8_t *rowp1 = weights + size_t(row1) * row_bytes;
+    float total[token_tiles][4] = {};
+    unsigned first = 0, end = groups / 16;
+    if constexpr (split) {
+        first = end * blockIdx.z / q6k_probe_split_count;
+        end = end * (blockIdx.z + 1) / q6k_probe_split_count;
+        output += size_t(blockIdx.z) * tokens * rows;
+    }
+    for (unsigned block = first; block < end; ++block) {
+        const uint8_t *w0 = rowp0 + size_t(block) * 210;
+        const uint8_t *w1 = rowp1 + size_t(block) * 210;
+        const float d0 = fp16_bits_to_f32(*reinterpret_cast<const uint16_t *>(w0 + 208));
+        const float d1 = fp16_bits_to_f32(*reinterpret_cast<const uint16_t *>(w1 + 208));
+        #pragma unroll 2
+        for (unsigned g = 0; g < 16; ++g) {
+            const Q6Q8ActivationGroup *tile_activations = nullptr;
+            if constexpr (shared_groups > 0) {
+                static_assert(split && token_tiles == 4 && 16 % shared_groups == 0);
+                tile_activations = prefill_q8_shared_groups<2, shared_groups>(
+                    staged, activation, block * 16 + g, first * 16, end * 16,
+                    token_base, groups, tokens);
+            }
+            const unsigned half = g / 8;
+            const unsigned quarter = (g % 8) / 2;
+            const unsigned k = (g % 2) * 16 + sub_lane * 4;
+            const unsigned low = half * 64 + (quarter % 2) * 32 + k;
+            const unsigned high = 128 + half * 32 + k;
+            const auto a0 = unpack_q6k_probe_word(w0, low, high, quarter / 2 * 4, quarter * 2);
+            const auto a1 = unpack_q6k_probe_word(w1, low, high, quarter / 2 * 4, quarter * 2);
+            const float s0 = d0 * float(int8_t(w0[192 + g]));
+            const float s1 = d1 * float(int8_t(w1[192 + g]));
+            #pragma unroll
+            for (unsigned tile = 0; tile < token_tiles; ++tile) {
+                const unsigned activation_token = token_base + tile * 8 + group_lane;
+                #pragma unroll
+                for (unsigned pass = 0; pass < 2; ++pass) {
+                    uint32_t b = 0;
+                    float scale = 0;
+                    if (activation_token < tokens) {
+                        const Q6Q8ActivationGroup *x;
+                        if constexpr (shared_groups > 0)
+                            x = tile_activations + pass * 32 + tile * 8 + group_lane;
+                        else
+                            x = activation + (size_t(pass) * tokens + activation_token) * groups + block * 16 + g;
+                        b = x->words[sub_lane];
+                        scale = x->scale;
+                    }
+                    int dot[4];
+                    // Q6_K carries a different signed scale every 16 weights.
+                    asm("mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32 "
+                        "{%0,%1,%2,%3},{%4,%5},{%6},{0,0,0,0};"
+                        : "=r"(dot[0]), "=r"(dot[1]), "=r"(dot[2]), "=r"(dot[3])
+                        : "r"(a0), "r"(a1), "r"(b));
+                    #pragma unroll
+                    for (unsigned t = 0; t < 2; ++t) {
+                        const float x_scale = __shfl_sync(0xffffffffu, scale, (sub_lane * 2 + t) * 4);
+                        total[tile][t] = fmaf(s0 * x_scale, float(dot[t]), total[tile][t]);
+                        total[tile][t + 2] = fmaf(s1 * x_scale, float(dot[t + 2]), total[tile][t + 2]);
+                    }
+                }
+            }
+        }
+    }
+    for (unsigned tile = 0; tile < token_tiles; ++tile) {
+        for (unsigned t = 0; t < 2; ++t) {
+            const unsigned token = token_base + tile * 8 + sub_lane * 2 + t;
+            if (token < tokens) {
+                output[size_t(token) * rows + row0] = total[tile][t];
+                output[size_t(token) * rows + row1] = total[tile][t + 2];
+            }
+        }
+    }
+#endif
+}
+
+template<bool split, unsigned token_tiles = q6k_probe_token_tiles>
+__global__ void q6k_q8_probe_gemm(const uint8_t *weights, size_t row_bytes,
+                                const Q6Q8ActivationGroup *activation, unsigned groups,
+                                unsigned rows, unsigned tokens, float *output) {
+    q6k_q8_probe_gemm_impl<split, token_tiles>(weights, row_bytes, activation, groups,
+        rows, tokens, output, nullptr);
+}
+
+__global__ void q6k_q8_shared_probe_gemm(const uint8_t *weights, size_t row_bytes,
+                                       const Q6Q8ActivationGroup *activation, unsigned groups,
+                                       unsigned rows, unsigned tokens, float *output) {
+#if __CUDA_ARCH__ >= 800
+    constexpr unsigned shared_groups = 4;
+    __shared__ Q6Q8ActivationGroup staged[2 * 2 * 32 * shared_groups];
+    q6k_q8_probe_gemm_impl<true, 4, shared_groups>(weights, row_bytes, activation, groups,
+        rows, tokens, output, staged);
+#endif
+}
+
+template<unsigned tile>
+__global__ void llama_q6k_mmq_fp32(const uint8_t *weights, size_t row_bytes,
+    const Q6Q8ActivationGroup *activation, unsigned groups, unsigned rows, unsigned tokens,
+    float *output) {
+#if __CUDA_ARCH__ >= 800
+    constexpr unsigned rows_per_tile = 64, groups_per_tile = 4, passes = 2, groups_per_block = 16;
+    __shared__ uint32_t staged_weights[groups_per_tile][rows_per_tile][4];
+    __shared__ float staged_scales[groups_per_tile][rows_per_tile];
+    __shared__ Q6Q8ActivationGroup staged_activations[groups_per_tile * passes * tile];
+
+    const unsigned row_base = blockIdx.x * rows_per_tile, token_base = blockIdx.y * tile;
+    const unsigned lane = threadIdx.x % 32, warp = threadIdx.x / 32, sub_lane = lane % 4;
+    const unsigned row0 = warp * 16 + lane / 4, row1 = row0 + 8;
+    const unsigned weight_row = threadIdx.x % rows_per_tile;
+    const unsigned word_pair = 2 * (threadIdx.x / rows_per_tile);
+    const auto *weight_row_data = weights + size_t(row_base + weight_row) * row_bytes;
+    const unsigned blocks = groups / groups_per_block;
+    const unsigned first = blocks * blockIdx.z / q6k_probe_split_count;
+    const unsigned end = blocks * (blockIdx.z + 1) / q6k_probe_split_count;
+    output += size_t(blockIdx.z) * tokens * rows;
+    float total[tile / 8][4] = {};
+
+    for (unsigned block = first; block < end; ++block) {
+        const auto *weight = weight_row_data + size_t(block) * 210;
+        const float d = fp16_bits_to_f32(*reinterpret_cast<const uint16_t *>(weight + 208));
+        for (unsigned group = 0; group < groups_per_block; group += groups_per_tile) {
+            stage_prefill_q8_activations<passes, groups_per_tile, tile>(
+                staged_activations, activation, block * groups_per_block + group, token_base, groups, tokens);
+            #pragma unroll
+            for (unsigned k = 0; k < groups_per_tile; ++k) {
+                const unsigned g = group + k, half = g / 8, quarter = (g % 8) / 2;
+                const unsigned offset = (g % 2) * 16 + word_pair * 4;
+                const unsigned low = half * 64 + (quarter % 2) * 32 + offset;
+                const unsigned high = 128 + half * 32 + offset;
+                #pragma unroll
+                for (unsigned word = 0; word < 2; ++word)
+                    staged_weights[k][weight_row][word_pair + word] = unpack_q6k_probe_word(
+                        weight, low + word * 4, high + word * 4, quarter / 2 * 4, quarter * 2);
+                if (word_pair == 0) staged_scales[k][weight_row] = d * float(int8_t(weight[192 + g]));
+            }
+            __pipeline_wait_prior(0);
+            __syncthreads();
+            #pragma unroll
+            for (unsigned k = 0; k < groups_per_tile; ++k) {
+                const uint32_t a0 = staged_weights[k][row0][sub_lane];
+                const uint32_t a1 = staged_weights[k][row1][sub_lane];
+                const float s0 = staged_scales[k][row0], s1 = staged_scales[k][row1];
+                #pragma unroll
+                for (unsigned t = 0; t < tile / 8; ++t) {
+                    #pragma unroll
+                    for (unsigned pass = 0; pass < passes; ++pass) {
+                        const auto *x = staged_activations + (k * passes + pass) * tile + t * 8;
+                        int dot[4];
+                        asm("mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32 "
+                            "{%0,%1,%2,%3},{%4,%5},{%6},{0,0,0,0};"
+                            : "=r"(dot[0]), "=r"(dot[1]), "=r"(dot[2]), "=r"(dot[3])
+                            : "r"(a0), "r"(a1), "r"(x[lane / 4].words[sub_lane]));
+                        #pragma unroll
+                        for (unsigned i = 0; i < 2; ++i) {
+                            const float scale = x[sub_lane * 2 + i].scale;
+                            total[t][i] = fmaf(s0 * scale, float(dot[i]), total[t][i]);
+                            total[t][i + 2] = fmaf(s1 * scale, float(dot[i + 2]), total[t][i + 2]);
+                        }
+                    }
+                }
+            }
+            __syncthreads();
+        }
+    }
+    #pragma unroll
+    for (unsigned t = 0; t < tile / 8; ++t) {
+        #pragma unroll
+        for (unsigned i = 0; i < 2; ++i) {
+            const unsigned token = token_base + t * 8 + sub_lane * 2 + i;
+            float *destination = output + size_t(token) * rows + row_base;
+            destination[row0] = total[t][i];
+            destination[row1] = total[t][i + 2];
+        }
+    }
+#endif
+}
+
+__global__ void reduce_q6k_probe_splits(const float *partials, unsigned values, float *output) {
+    const unsigned i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= values) return;
+    float sum = 0.0f;
+    #pragma unroll
+    for (unsigned split = 0; split < q6k_probe_split_count; ++split)
+        sum += partials[size_t(split) * values + i];
+    output[i] = sum;
+}
+
+struct Q6KQ8Probe {
+    uint64_t down_layers = 0, value_layers = 0;
+    bool down_tile32 = false, down_shared = false;
+    unsigned down_mmq_tile = 0, down_mmq_calls = 0;
+    unsigned repeats = 0, calls = 0;
+    Q6Q8ActivationGroup *scratch = nullptr;
+    size_t scratch_groups = 0;
+    float *partials = nullptr;
+    size_t partial_values = 0;
+    float timings[3] = {};
+
+    ~Q6KQ8Probe() { if (scratch) cudaFree(scratch); if (partials) cudaFree(partials); }
+
+    static bool use_split(bool down, unsigned tokens) {
+        // The small value matrix benefits from more blocks even at 64 tokens.
+        // For down, use the four-way reduction once the block occupies eight token tiles.
+        return !down || tokens > 7 * q6k_probe_tokens_per_warp;
+    }
+
+    bool prepare(unsigned cols, unsigned rows, unsigned tokens, bool down) {
+        const size_t needed = size_t(cols / 16) * tokens * 2;
+        MemoryCategoryScope category(MemoryScratch);
+        if (scratch_groups < needed) {
+            if (scratch && cudaFree(scratch) != cudaSuccess) return false;
+            scratch = nullptr;
+            scratch_groups = 0;
+            if (cudaMalloc(reinterpret_cast<void **>(&scratch), needed * sizeof(*scratch)) != cudaSuccess)
+                return false;
+            scratch_groups = needed;
+        }
+        if (!use_split(down, tokens)) return true;
+        const size_t needed_partials = size_t(rows) * tokens * q6k_probe_split_count;
+        if (partial_values < needed_partials) {
+            if (partials && cudaFree(partials) != cudaSuccess) return false;
+            partials = nullptr;
+            partial_values = 0;
+            if (cudaMalloc(reinterpret_cast<void **>(&partials), needed_partials * sizeof(float)) != cudaSuccess)
+                return false;
+            partial_values = needed_partials;
+        }
+        return true;
+    }
+
+    bool run(const RbitnetLlamaMatrix &m, const float *input, float *output,
+             unsigned tokens, cudaStream_t stream, bool tf32, bool down) {
+        const unsigned groups = m.cols / 16;
+        const unsigned input_groups = groups * tokens;
+        const bool full_down = down && LlamaBlock::full_quantized_block(tokens) && m.rows % 64 == 0;
+        const unsigned mmq_tile = full_down ? down_mmq_tile : 0;
+        auto pack = [&] {
+            pack_q6k_probe_input<<<(input_groups + 7) / 8, 128, 0, stream>>>(input, scratch, input_groups);
+        };
+        auto project = [&] {
+            pack();
+            const auto *weights = static_cast<const uint8_t *>(m.weights);
+            const bool wide = full_down && down_tile32;
+            const unsigned tile_tokens = mmq_tile ? mmq_tile : (wide ? 32 : q6k_probe_tokens_per_warp);
+            dim3 grid((m.rows + 63) / 64, (tokens + tile_tokens - 1) / tile_tokens);
+            if (use_split(down, tokens)) {
+                grid.z = q6k_probe_split_count;
+                if (mmq_tile == 64)
+                    llama_q6k_mmq_fp32<64><<<grid, 128, 0, stream>>>(weights, m.row_bytes, scratch, groups, m.rows, tokens, partials);
+                else if (mmq_tile == 32)
+                    llama_q6k_mmq_fp32<32><<<grid, 128, 0, stream>>>(weights, m.row_bytes, scratch, groups, m.rows, tokens, partials);
+                else if (wide && down_shared)
+                    q6k_q8_shared_probe_gemm<<<grid, 128, 0, stream>>>(weights, m.row_bytes,
+                        scratch, groups, m.rows, tokens, partials);
+                else if (wide)
+                    q6k_q8_probe_gemm<true, 4><<<grid, 128, 0, stream>>>(weights, m.row_bytes,
+                        scratch, groups, m.rows, tokens, partials);
+                else
+                    q6k_q8_probe_gemm<true><<<grid, 128, 0, stream>>>(weights, m.row_bytes,
+                        scratch, groups, m.rows, tokens, partials);
+                const unsigned values = m.rows * tokens;
+                reduce_q6k_probe_splits<<<(values + 255) / 256, 256, 0, stream>>>(partials, values, output);
+            } else {
+                q6k_q8_probe_gemm<false><<<grid, 128, 0, stream>>>(weights, m.row_bytes,
+                    scratch, groups, m.rows, tokens, output);
+            }
+        };
+        if (repeats) {
+            auto reference = [&] {
+                launch_prefill_gemm(QuantKind::Q6_K, m.weights, m.row_bytes, input, m.cols,
+                                    m.rows, tokens, output, stream, tf32);
+            };
+            if (!time_q8_projection(stream, repeats, timings, reference, pack, project)) return false;
+        } else {
+            project();
+        }
+        ++calls;
+        if (mmq_tile) ++down_mmq_calls;
+        return cudaPeekAtLastError() == cudaSuccess;
+    }
+};

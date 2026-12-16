@@ -522,7 +522,7 @@ impl LlamaRuntime {
                     return Err(BitNetError::Inference("inference cancelled".into()));
                 }
                 let chunk_base = prefill_from + chunk_idx * chunk_sz;
-                logits = self.prefill_chunk(chunk, chunk_base)?;
+                logits = self.prefill_prompt_chunk(chunk, chunk_base, prompt_ids.len())?;
             }
         } else if prefill_from == prompt_ids.len() && !prompt_ids.is_empty() {
             let last = *prompt_ids.last().unwrap();
@@ -667,9 +667,18 @@ impl LlamaRuntime {
     }
 
     pub fn prefill_chunk(&mut self, tokens: &[u32], base_pos: usize) -> Result<Vec<f32>> {
+        self.prefill_prompt_chunk(tokens, base_pos, base_pos.saturating_add(tokens.len()))
+    }
+
+    fn prefill_prompt_chunk(
+        &mut self,
+        tokens: &[u32],
+        base_pos: usize,
+        prompt_len: usize,
+    ) -> Result<Vec<f32>> {
         if let Some(resident) = &mut self.resident {
             return resident
-                .prefill(&self.model, tokens, base_pos, false)
+                .prefill_with_prompt_len(&self.model, tokens, base_pos, false, prompt_len)
                 .map(|p| p.0);
         }
         // Block prefill is what matches the long-context BitNet text. The
@@ -996,7 +1005,7 @@ impl LlamaRuntime {
         let chunk_sz = self.prefill_chunk_tokens.max(1);
         for (chunk_idx, chunk) in prompt_ids.chunks(chunk_sz).enumerate() {
             let chunk_base = chunk_idx * chunk_sz;
-            logits = self.prefill_chunk(chunk, chunk_base)?;
+            logits = self.prefill_prompt_chunk(chunk, chunk_base, prompt_ids.len())?;
         }
         let mut rng = seeded_rng(Some(0));
         let tok = crate::sampling::sample_token(

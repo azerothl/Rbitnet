@@ -342,7 +342,11 @@ void launch_prefill_gemm(QuantKind kind,const void *w,size_t row_bytes,const flo
 }
 struct LlamaBlock {
     static constexpr unsigned capacity=128;
+    static constexpr unsigned wide_capacity=256;
     static constexpr unsigned verify_capacity=16;
+    static bool full_quantized_block(unsigned tokens) {
+        return tokens == capacity || tokens == wide_capacity;
+    }
     float *p[9]={};
     float *verify_logits=nullptr,*verify_maxima=nullptr;
     unsigned *verify_ids=nullptr,*verify_tokens=nullptr;
@@ -358,9 +362,9 @@ struct LlamaBlock {
         if(!ok) {if(logits)cudaFree(logits);if(maxima)cudaFree(maxima);if(ids)cudaFree(ids);if(tokens)cudaFree(tokens);return false;}
         verify_logits=logits;verify_maxima=maxima;verify_ids=ids;verify_tokens=tokens;return true;
     }
-    bool init(unsigned embd,unsigned ffn,unsigned stride) {
+    bool init(unsigned embd,unsigned ffn,unsigned stride,unsigned tokens) {
         unsigned widths[]={embd,embd,embd,stride,stride,embd,embd,ffn,ffn};
-        for(unsigned i=0;i<9;i++)if(cudaMalloc(reinterpret_cast<void**>(&p[i]),size_t(widths[i])*capacity*sizeof(float))!=cudaSuccess)return false;
+        for(unsigned i=0;i<9;i++)if(cudaMalloc(reinterpret_cast<void**>(&p[i]),size_t(widths[i])*tokens*sizeof(float))!=cudaSuccess)return false;
         return true;
     }
 };

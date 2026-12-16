@@ -29,6 +29,14 @@ pub struct PerfSnapshot {
 
     pub gpu_split_attention_queries: u64,
     pub gpu_tensor_gemm_calls: u64,
+    pub gpu_llama_q4k_q8_calls: u64,
+    pub gpu_llama_q4k_q8_attention_calls: u64,
+    pub gpu_llama_q4k_mmq_calls: u64,
+    pub gpu_llama_q4k_mmq_fused_calls: u64,
+    pub gpu_llama_q4k_q8_down_calls: u64,
+    pub gpu_llama_q4k_mmq_down_calls: u64,
+    pub gpu_llama_q6k_q8_calls: u64,
+    pub gpu_llama_q6k_mmq_down_calls: u64,
     pub scratch_alloc_bytes: u64,
     pub scratch_reuse_hits: u64,
     pub kv_write_bytes: u64,
@@ -101,6 +109,14 @@ struct PerfCounters {
 
     gpu_split_attention_queries: AtomicU64,
     gpu_tensor_gemm_calls: AtomicU64,
+    gpu_llama_q4k_q8_calls: AtomicU64,
+    gpu_llama_q4k_q8_attention_calls: AtomicU64,
+    gpu_llama_q4k_mmq_calls: AtomicU64,
+    gpu_llama_q4k_mmq_fused_calls: AtomicU64,
+    gpu_llama_q4k_q8_down_calls: AtomicU64,
+    gpu_llama_q4k_mmq_down_calls: AtomicU64,
+    gpu_llama_q6k_q8_calls: AtomicU64,
+    gpu_llama_q6k_mmq_down_calls: AtomicU64,
     scratch_alloc_bytes: AtomicU64,
     scratch_reuse_hits: AtomicU64,
     kv_write_bytes: AtomicU64,
@@ -218,6 +234,54 @@ pub(crate) fn record_gpt_full_token() {
 pub(crate) fn record_gpu_tensor_gemm(calls: u64) {
     perf()
         .gpu_tensor_gemm_calls
+        .fetch_add(calls, Ordering::Relaxed);
+}
+
+pub(crate) fn record_llama_q4k_q8(calls: u64) {
+    perf()
+        .gpu_llama_q4k_q8_calls
+        .fetch_add(calls, Ordering::Relaxed);
+}
+
+pub(crate) fn record_llama_q4k_q8_attention(calls: u64) {
+    perf()
+        .gpu_llama_q4k_q8_attention_calls
+        .fetch_add(calls, Ordering::Relaxed);
+}
+
+pub(crate) fn record_llama_q4k_mmq(calls: u64) {
+    perf()
+        .gpu_llama_q4k_mmq_calls
+        .fetch_add(calls, Ordering::Relaxed);
+}
+
+pub(crate) fn record_llama_q4k_mmq_fused(calls: u64) {
+    perf()
+        .gpu_llama_q4k_mmq_fused_calls
+        .fetch_add(calls, Ordering::Relaxed);
+}
+
+pub(crate) fn record_llama_q4k_q8_down(calls: u64) {
+    perf()
+        .gpu_llama_q4k_q8_down_calls
+        .fetch_add(calls, Ordering::Relaxed);
+}
+
+pub(crate) fn record_llama_q4k_mmq_down(calls: u64) {
+    perf()
+        .gpu_llama_q4k_mmq_down_calls
+        .fetch_add(calls, Ordering::Relaxed);
+}
+
+pub(crate) fn record_llama_q6k_q8(calls: u64) {
+    perf()
+        .gpu_llama_q6k_q8_calls
+        .fetch_add(calls, Ordering::Relaxed);
+}
+
+pub(crate) fn record_llama_q6k_mmq_down(calls: u64) {
+    perf()
+        .gpu_llama_q6k_mmq_down_calls
         .fetch_add(calls, Ordering::Relaxed);
 }
 
@@ -469,6 +533,16 @@ pub fn snapshot() -> PerfSnapshot {
 
         gpu_split_attention_queries: p.gpu_split_attention_queries.load(Ordering::Relaxed),
         gpu_tensor_gemm_calls: p.gpu_tensor_gemm_calls.load(Ordering::Relaxed),
+        gpu_llama_q4k_q8_calls: p.gpu_llama_q4k_q8_calls.load(Ordering::Relaxed),
+        gpu_llama_q4k_q8_attention_calls: p
+            .gpu_llama_q4k_q8_attention_calls
+            .load(Ordering::Relaxed),
+        gpu_llama_q4k_mmq_calls: p.gpu_llama_q4k_mmq_calls.load(Ordering::Relaxed),
+        gpu_llama_q4k_mmq_fused_calls: p.gpu_llama_q4k_mmq_fused_calls.load(Ordering::Relaxed),
+        gpu_llama_q4k_q8_down_calls: p.gpu_llama_q4k_q8_down_calls.load(Ordering::Relaxed),
+        gpu_llama_q4k_mmq_down_calls: p.gpu_llama_q4k_mmq_down_calls.load(Ordering::Relaxed),
+        gpu_llama_q6k_q8_calls: p.gpu_llama_q6k_q8_calls.load(Ordering::Relaxed),
+        gpu_llama_q6k_mmq_down_calls: p.gpu_llama_q6k_mmq_down_calls.load(Ordering::Relaxed),
         scratch_alloc_bytes: p.scratch_alloc_bytes.load(Ordering::Relaxed),
         scratch_reuse_hits: p.scratch_reuse_hits.load(Ordering::Relaxed),
         kv_write_bytes: p.kv_write_bytes.load(Ordering::Relaxed),
@@ -603,6 +677,46 @@ pub fn prometheus_text() -> String {
         "rbitnet_core_gpu_tensor_gemm_calls_total",
         "Actual Tensor Core GEMM kernel launches",
         snap.gpu_tensor_gemm_calls
+    );
+    counter!(
+        "rbitnet_core_gpu_llama_q4k_q8_calls_total",
+        "Q4_K Llama prefill projections executed with Q8 activations",
+        snap.gpu_llama_q4k_q8_calls
+    );
+    counter!(
+        "rbitnet_core_gpu_llama_q4k_q8_attention_calls_total",
+        "Q4_K Llama query and attention output projections executed with tiled Q8 prefill",
+        snap.gpu_llama_q4k_q8_attention_calls
+    );
+    counter!(
+        "rbitnet_core_gpu_llama_q4k_mmq_calls_total",
+        "Q4_K Llama prefill projections executed through native FP32-factor MMQ",
+        snap.gpu_llama_q4k_mmq_calls
+    );
+    counter!(
+        "rbitnet_core_gpu_llama_q4k_mmq_fused_calls_total",
+        "Fused gate/up/SiLU launches in the native Q4_K Llama MMQ prefill",
+        snap.gpu_llama_q4k_mmq_fused_calls
+    );
+    counter!(
+        "rbitnet_core_gpu_llama_q4k_q8_down_calls_total",
+        "Q4_K Llama FFN down projections executed with tiled Q8 prefill",
+        snap.gpu_llama_q4k_q8_down_calls
+    );
+    counter!(
+        "rbitnet_core_gpu_llama_q4k_mmq_down_calls_total",
+        "Q4_K Llama FFN down projections executed through shared-memory MMQ",
+        snap.gpu_llama_q4k_mmq_down_calls
+    );
+    counter!(
+        "rbitnet_core_gpu_llama_q6k_q8_calls_total",
+        "Q6_K Llama prefill projections executed with Q8 activations",
+        snap.gpu_llama_q6k_q8_calls
+    );
+    counter!(
+        "rbitnet_core_gpu_llama_q6k_mmq_down_calls_total",
+        "Q6_K Llama FFN down projections executed through shared-memory MMQ",
+        snap.gpu_llama_q6k_mmq_down_calls
     );
     counter!(
         "rbitnet_core_speculative_verify_blocks_total",

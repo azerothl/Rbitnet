@@ -66,9 +66,20 @@ impl<T> PrefixStore<T> {
         truncatable: bool,
         minimum: usize,
     ) -> Option<(&T, usize)> {
+        self.lookup_where(tokens, truncatable, minimum, |_| true)
+    }
+
+    pub fn lookup_where(
+        &mut self,
+        tokens: &[u32],
+        truncatable: bool,
+        minimum: usize,
+        compatible: impl Fn(&T) -> bool,
+    ) -> Option<(&T, usize)> {
         let best = self
             .entries
             .iter()
+            .filter(|(_, entry)| compatible(&entry.snapshot))
             .filter_map(|(&key, entry)| {
                 let matched = entry
                     .tokens
@@ -162,6 +173,24 @@ mod tests {
         assert_eq!(cache.lookup(&[1, 2, 9], true, 1), Some((&42, 2)));
         assert_eq!(cache.lookup(&[1, 2, 3, 4, 5], false, 1), Some((&42, 4)));
         assert_eq!(cache.lookup(&[9], true, 1), None);
+    }
+
+    #[test]
+    fn incompatible_prefill_scope_cannot_win_a_longer_prefix_match() {
+        let mut cache = PrefixStore::new(128, 4);
+        cache.insert(vec![1, 2, 3], false, 32);
+        cache.insert(vec![1, 2, 3, 4], true, 32);
+        let tokens = [1, 2, 3, 4, 5];
+        assert_eq!(
+            cache.lookup_where(&tokens, true, 2, |long| !*long),
+            Some((&false, 3))
+        );
+        assert_eq!(cache.lookup_where(&tokens, true, 4, |long| !*long), None);
+        assert_eq!(
+            cache.lookup_where(&tokens, true, 4, |long| *long),
+            Some((&true, 4))
+        );
+        assert_eq!(cache.lookup(&tokens, true, 2), Some((&true, 4)));
     }
 
     #[test]
