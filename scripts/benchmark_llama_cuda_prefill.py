@@ -15,11 +15,36 @@ from pathlib import Path
 from benchmark_engines import Server, http, save_report, sha256
 
 
+MMQ_GGUF_SHA256 = "667b0c1932bc6ffc593ed1d03f895bf2dc8dc6df21db3042284a6f4416b06a29"
+
 MODES = {
     "llama.cpp": {},
     "serial": {"RBITNET_CUDA_PREFILL": "0", "RBITNET_CUDA_PREFILL_TF32X3": "0"},
     "simt": {"RBITNET_CUDA_PREFILL": "1", "RBITNET_CUDA_PREFILL_TF32X3": "0"},
     "tensor": {"RBITNET_CUDA_PREFILL": "1", "RBITNET_CUDA_PREFILL_TF32X3": "1"},
+    # Opt-in profile for the tested Llama 3.1 8B Q4_K_M tensor layout.
+    "mmq-8b": {
+        "RBITNET_CUDA_PREFILL": "1",
+        "RBITNET_CUDA_PREFILL_TF32X3": "1",
+        "RBITNET_CUDA_PREFILL_TOKENS": "256",
+        "RBITNET_CUDA_PREFILL_Q4K_Q8": "gate-up:32:24",
+        "RBITNET_CUDA_PREFILL_Q4K_Q8_TILE32": "1",
+        "RBITNET_CUDA_PREFILL_Q4K_Q8_SHARED": "4",
+        "RBITNET_CUDA_PREFILL_Q4K_Q8_TILE64": "shared2",
+        "RBITNET_CUDA_PREFILL_Q4K_Q8_ATTN": "3",
+        "RBITNET_CUDA_PREFILL_Q4K_Q8_ATTN_SHARED": "2",
+        "RBITNET_CUDA_PREFILL_Q4K_Q8_DOWN": "1",
+        "RBITNET_CUDA_PREFILL_Q6K_Q8": "auto",
+        "RBITNET_CUDA_PREFILL_Q6K_Q8_TILE32": "direct",
+        "RBITNET_CUDA_PREFILL_TILED_ATTN": "1",
+        "RBITNET_CUDA_PREFILL_Q4K_MMQ": "mask:ffffffc0",
+        "RBITNET_CUDA_PREFILL_Q4K_MMQ_FUSED": "1",
+        "RBITNET_CUDA_PREFILL_Q4K_MMQ_FUSED_TILE": "64",
+        "RBITNET_CUDA_PREFILL_Q4K_MMQ_FUSED_SCOPE": "all",
+        "RBITNET_CUDA_PREFILL_Q4K_MMQ_DOWN": "all",
+        "RBITNET_CUDA_PREFILL_Q6K_MMQ_DOWN": "64",
+        "RBITNET_PREFILL_CHUNK_TOKENS": "256",
+    },
     "auto": {"RBITNET_CUDA_PREFILL": "auto"},
     "ollama": {},
 }
@@ -61,14 +86,21 @@ def summarize(rows, ttft):
     }
 
 
-def measure(server, fixtures, repetitions):
-    server.request(fixtures[0], 64)
+def measure(server, fixtures, repetitions, *, mmq=False):
+    def request(case, count, stream=False):
+        before = server.metrics() if mmq else None
+        row = server.request(case, count, stream=stream)
+        if mmq:
+            row["mmq_counts"] = validate_mmq(len(case["token_ids"]), before, server.metrics())
+        return row
+
+    request(fixtures[0], 64)
     rows = []
     first_content = []
     for i in range(repetitions):
         if server.engine == "ollama":
             server.unload_and_preload()
-        row = server.request(fixtures[1 + i], 64)
+        row = request(fixtures[1 + i], 64)
         if not row["prompt_count_matches"] or row["completion_tokens"] != 64:
             raise RuntimeError(f"Unaligned request: {row['prompt_tokens']} input and {row['completion_tokens']} output")
         text = row.pop("text")
@@ -77,12 +109,36 @@ def measure(server, fixtures, repetitions):
         rows.append(row)
         if server.engine == "ollama":
             server.unload_and_preload()
-        stream = server.request(fixtures[1 + i], 64, stream=True)
+        stream = request(fixtures[1 + i], 64, stream=True)
         if stream["first_content_ms"] is None:
             raise RuntimeError("The SSE response contained no text")
         first_content.append(stream["first_content_ms"])
         row["sse_text_matches"] = stream["text"] == text
+        if mmq and not row["sse_text_matches"]:
+            raise RuntimeError("MMQ response differs between HTTP and SSE")
     return {"summary": summarize(rows, first_content), "requests": rows, "ttft_ms": first_content}
+
+
+def validate_mmq(length, before, after):
+    """Check individual HTTP and SSE requests against the pinned 8B layer layout."""
+    wide, tail = divmod(length, 256)
+    half, tail = divmod(tail, 128)
+    full = wide + half
+    blocks = full + int(tail == 64)
+    # 26 layers use Q/K/O + gate/up. A wide tile fuses the other 6 gate/up
+    # pairs too. Q4_K and Q6_K down require a full tile.
+    expected = {
+        "q4k_mmq": 130 * blocks + 12 * wide,
+        "q4k_mmq_fused": 26 * blocks + 6 * wide,
+        "q4k_mmq_down": 16 * full,
+        "q6k_mmq_down": 14 * full,
+    }
+    counters = {op: f"rbitnet_core_gpu_llama_{op}_calls_total" for op in expected}
+    counters["prefix_hits"] = "rbitnet_core_prefix_cache_hits_total"
+    counts = {op: after[key] - before[key] for op, key in counters.items()}
+    if counts != {**expected, "prefix_hits": 0}:
+        raise RuntimeError(f"Unexpected MMQ counts at length {length}: {counts}, expected {expected} with cold KV")
+    return counts
 
 
 def capture(args, model, config, mode, request, output):
@@ -132,7 +188,7 @@ def main():
     parser.add_argument("--serial-repeats", type=int, help="Use a smaller sample for the slow serial control")
     parser.add_argument("--ollama-repeats", type=int, default=3)
     parser.add_argument("--nsys", type=Path)
-    parser.add_argument("--profile-modes", nargs="+", choices=("serial", "simt", "tensor", "auto"),
+    parser.add_argument("--profile-modes", nargs="+", choices=("serial", "simt", "tensor", "auto", "mmq-8b"),
                         default=["serial", "simt", "tensor"])
     parser.add_argument("--modes", nargs="+", choices=MODES,
                         default=["llama.cpp", "serial", "simt", "tensor", "ollama"])
@@ -143,6 +199,12 @@ def main():
     if min(args.repeats, *repeats.values(), *args.lengths) < 1:
         parser.error("Token lengths and repetition counts must be positive")
     config = json.loads(args.manifest.read_text(encoding="utf-8-sig"))
+    if "mmq-8b" in args.modes or (args.nsys and "mmq-8b" in args.profile_modes):
+        if config.get("rbitnet_env"):
+            parser.error("Use a clean manifest without rbitnet_env for the controlled mmq-8b comparison")
+        selected = [m for m in config["models"] if not args.models or m["id"] in args.models]
+        if not selected or any(sha256(m["gguf"]) != MMQ_GGUF_SHA256 for m in selected):
+            parser.error("mmq-8b requires the pinned Llama 3.1 8B Q4_K_M GGUF (see #234)")
     config.setdefault("port", open_port())
     config.setdefault("context", 2048)
     args.output.mkdir(parents=True, exist_ok=True)
@@ -169,7 +231,7 @@ def main():
             try:
                 server.start()
                 for n, cases in requests.items():
-                    result = measure(server, cases, repeats.get(mode, args.repeats))
+                    result = measure(server, cases, repeats.get(mode, args.repeats), mmq=mode == "mmq-8b")
                     row["cases"][n] = result
                     print(model["id"], mode, n, result["summary"], flush=True)
                 if engine == "rbitnet":

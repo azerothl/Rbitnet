@@ -191,8 +191,9 @@ pub(super) struct Resident {
     #[cfg(test)]
     pub(super) ordered_verify: bool,
     tensor_gemm_calls: Option<unsafe extern "C" fn(*mut c_void) -> u32>,
+    mmq: prefill_mmq::PrefillMmq,
     snapshots: Option<SnapshotApi>,
-    prefixes: crate::native::prefix::PrefixStore<SavedPrefix>,
+    prefixes: crate::native::prefix::PrefixStore<(SavedPrefix, bool)>,
     kv_bytes_per_token: usize,
     pages: Option<Pages>,
     kv_format: u32,
@@ -444,6 +445,15 @@ impl Resident {
                 .ok()
                 .map(|query| *query)
         };
+        let mmq = if prefill.is_some()
+            && kv_format == 0
+            && page_limit.is_none()
+            && !crate::context_native::enabled()
+        {
+            prefill_mmq::PrefillMmq::configure(lib, context, model, &layers)
+        } else {
+            Default::default()
+        };
         tracing::info!(
             graphs = cfg.graphs != 0,
             split_layers,
@@ -471,6 +481,7 @@ impl Resident {
             ordered_verify,
             snapshots,
             tensor_gemm_calls,
+            mmq,
             prefixes: crate::native::prefix::PrefixStore::from_env(),
             kv_bytes_per_token,
             pages,
@@ -651,6 +662,23 @@ impl Resident {
         base: usize,
         greedy: bool,
     ) -> Result<(Vec<f32>, u32)> {
+        self.prefill_with_prompt_len(
+            model,
+            tokens,
+            base,
+            greedy,
+            base.saturating_add(tokens.len()),
+        )
+    }
+
+    pub(super) fn prefill_with_prompt_len(
+        &mut self,
+        model: &LlamaModel,
+        tokens: &[u32],
+        base: usize,
+        greedy: bool,
+        prompt_len: usize,
+    ) -> Result<(Vec<f32>, u32)> {
         let Some(prefill) = self.prefill.filter(|_| !self.automatic_prefill || tokens.len() >= 32) else {
             return self.prefill_serial(model, tokens, base, greedy);
         };
@@ -663,18 +691,20 @@ impl Resident {
                 "resident prefill context out of bounds".into(),
             ));
         }
-        let chunk_size = std::env::var("RBITNET_CUDA_PREFILL_TOKENS")
+        self.mmq.select_prompt(self.context, prompt_len)?;
+        let requested_size = std::env::var("RBITNET_CUDA_PREFILL_TOKENS")
             .ok()
             .and_then(|s| s.parse::<usize>().ok())
-            .unwrap_or(128)
-            .clamp(1, 128);
+            .unwrap_or(128);
+        let chunks = self.mmq.chunks(tokens, requested_size);
         let mut logits = if greedy {
             Vec::new()
         } else {
             vec![0.0; self.vocab]
         };
         let mut next = 0;
-        for (index, chunk) in tokens.chunks(chunk_size).enumerate() {
+        let mut consumed = 0;
+        for chunk in chunks {
             if crate::cancel::inference_cancelled() {
                 return Err(BitNetError::Inference("inference cancelled".into()));
             }
@@ -693,14 +723,16 @@ impl Resident {
                     .token_embd
                     .embed_row(token as usize, model.cfg.n_embd, self.vocab, row)?;
             }
-            let position = base + index * chunk_size;
-            let mode = if index * chunk_size + chunk.len() < tokens.len() {
+            let position = base + consumed;
+            let end = consumed + chunk.len();
+            let mode = if end < tokens.len() {
                 0
             } else if greedy {
                 2
             } else {
                 1
             };
+            let before = self.mmq.snapshot(self.context);
             let status = unsafe {
                 prefill(
                     self.context as *mut c_void,
@@ -714,13 +746,15 @@ impl Resident {
             };
             if status == 3 && self.automatic_prefill {
                 tracing::debug!(position, "CUDA block workspace refused; using resident token graphs");
-                return self.prefill_serial(model, &tokens[index * chunk_size..], position, greedy);
+                return self.prefill_serial(model, &tokens[consumed..], position, greedy);
             }
             if status != 0 {
                 return Err(BitNetError::Inference(format!(
                     "CUDA block prefill failed: {status}"
                 )));
             }
+            consumed = end;
+            self.mmq.record(self.context, before);
             crate::perf::record_gpu_prefill(
                 chunk.len(),
                 if chunk.len() > 1 {
@@ -732,7 +766,9 @@ impl Resident {
             for _ in 0..self.layers {
                 crate::perf::record_gpu_attention();
             }
-            crate::perf::record_split_attention(self.split_layers * chunk.len() as u64);
+            if !self.mmq.uses_tiled_attention(chunk.len()) {
+                crate::perf::record_split_attention(self.split_layers * chunk.len() as u64);
+            }
             self.record_tensor_gemm();
             crate::perf::record_gpu_transfer(
                 (self.prefill_embeddings.len() * 4 + 4) as u64,
@@ -787,10 +823,13 @@ impl Resident {
         };
         // Recompute the last matching token to obtain its logits, also for a full hit.
         let reusable = &tokens[..tokens.len().saturating_sub(1)];
-        if let Some((snapshot, matched)) =
-            self.prefixes
-                .lookup(reusable, true, crate::native::prefix::minimum_tokens())
-        {
+        let q6k_auto_long = self.mmq.long_scope(tokens.len());
+        if let Some(((snapshot, _), matched)) = self.prefixes.lookup_where(
+            reusable,
+            true,
+            crate::native::prefix::minimum_tokens(),
+            |(_, long)| *long == q6k_auto_long,
+        ) {
             let status = unsafe {
                 (api.restore)(
                     self.context as *mut c_void,
@@ -843,12 +882,16 @@ impl Resident {
             );
             return;
         }
+        let q6k_auto_long = self.mmq.long_scope(tokens.len());
         self.prefixes.insert(
             tokens.to_vec(),
-            SavedPrefix {
-                context,
-                destroy: api.destroy,
-            },
+            (
+                SavedPrefix {
+                    context,
+                    destroy: api.destroy,
+                },
+                q6k_auto_long,
+            ),
             bytes,
         );
     }
@@ -1128,6 +1171,9 @@ mod tests {
     }
 }
 
+mod prefill_mmq;
+#[cfg(test)]
+mod q4k_q8_probe_tests;
 #[cfg(test)]
 mod paged_tests;
 

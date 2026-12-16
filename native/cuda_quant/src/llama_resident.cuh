@@ -6,6 +6,7 @@
 #include "kv_storage.cuh"
 #include "paged_pool.cuh"
 #include "paged_kernels.cuh"
+#include "llama_tiled_attention_f32.cuh"
 
 namespace {
 void launch_ordered_gemm(QuantKind,const uint8_t*,size_t,const float*,unsigned,unsigned,unsigned,float*,cudaStream_t,unsigned);
@@ -125,9 +126,23 @@ uint64_t llama_identity() {
     if(next==std::numeric_limits<uint64_t>::max())return 0;
     return ++next;
 }
+#include "llama_q4k_q8_probe.cuh"
+#include "llama_q4k_mmq.cuh"
+#include "llama_q6k_q8_probe.cuh"
+
 struct ResidentLlama {
     const uint64_t identity=llama_identity();
     LlamaBlock *block=nullptr;
+    unsigned prefill_capacity=LlamaBlock::capacity;
+    std::unique_ptr<Q4KQ8Probe> q4k_q8_probe;
+    uint64_t q4k_mmq_layers = 0;
+    unsigned q4k_mmq_tile = 64;
+    unsigned q4k_mmq_calls = 0;
+    unsigned q4k_mmq_fused_tile = 0;
+    uint64_t q4k_mmq_fused_extra_layers = 0;
+    unsigned q4k_mmq_fused_calls = 0;
+    std::unique_ptr<Q4KQ8DownProbe> q4k_q8_down_probe;
+    std::unique_ptr<Q6KQ8Probe> q6k_q8_probe;
     std::unique_ptr<PagedKvState> paged;
     RbitnetLlamaConfig cfg;
     std::vector<RbitnetLlamaLayer> layers;
@@ -139,6 +154,7 @@ struct ResidentLlama {
     float *attention_scratch=nullptr,*block_attention_scratch=nullptr;
     size_t attention_scratch_size=0;
     bool split_kv=false;
+    bool tiled_prefill_attention=false;
     bool tf32_prefill=false;
     bool ordered_verify=false;
     unsigned tensor_gemm_calls=0;
@@ -368,10 +384,315 @@ int rbitnet_cuda_llama_configure_ordered_verify(void *p,unsigned enabled) {
     r->ordered_verify=enabled!=0;
     return 0;
 }
+int rbitnet_cuda_llama_configure_q4k_q8_ffn(void *p, unsigned first, unsigned layers,
+    unsigned passes, unsigned repeats, unsigned up_layers) {
+    auto *r = static_cast<ResidentLlama *>(p);
+    if (!r || r->paged || r->kv_format || !r->tf32_prefill
+        || first >= r->layers.size() || !layers || layers > r->layers.size() - first
+        || passes < 1 || passes > 2 || repeats > 128 || up_layers > layers
+        || (repeats && (layers != 1 || up_layers))) return 1;
+    auto eligible = [&](const RbitnetLlamaMatrix &m) {
+        QuantKind kind;
+        return resident_kind(m.type, kind) && kind == QuantKind::Q4_K && m.rows % 16 == 0
+            && m.cols == r->cfg.embd && m.cols % 256 == 0 && m.row_bytes % 4 == 0
+            && use_tf32_prefill(m.cols, m.rows, 64, true);
+    };
+    for (unsigned i = first; i < first + layers; ++i)
+        if (!eligible(r->layers[i].gate)) return 1;
+    const unsigned first_up = first + (layers - up_layers) / 2;
+    for (unsigned i = first_up; i < first_up + up_layers; ++i)
+        if (!eligible(r->layers[i].up)) return 1;
+    if (!r->q4k_q8_probe) r->q4k_q8_probe.reset(new (std::nothrow) Q4KQ8Probe);
+    if (!r->q4k_q8_probe) return 2;
+    auto &probe = *r->q4k_q8_probe;
+    probe.first_layer = first;
+    probe.end_layer = first + layers;
+    probe.passes = passes;
+    probe.repeats = repeats;
+    probe.first_up = first_up;
+    probe.end_up = first_up + up_layers;
+    probe.calls = 0;
+    return 0;
+}
+unsigned rbitnet_cuda_llama_q4k_q8_probe_results(void *p, float *timings) {
+    auto *r = static_cast<ResidentLlama *>(p);
+    if (!r || !r->q4k_q8_probe) return 0;
+    const auto &probe = *r->q4k_q8_probe;
+    if (timings) std::memcpy(timings, probe.timings, sizeof(probe.timings));
+    return probe.calls;
+}
+static bool q4k_mmq_matrix_eligible(const ResidentLlama &r, const RbitnetLlamaMatrix &m) {
+    QuantKind kind;
+    return resident_kind(m.type, kind) && kind == QuantKind::Q4_K && m.cols == r.cfg.embd
+        && m.cols && m.cols % 256 == 0 && m.rows && m.rows % 64 == 0 && m.row_bytes % 4 == 0;
+}
+uint64_t rbitnet_cuda_llama_q4k_mmq_eligible_layers(void *p) {
+    const auto *r = static_cast<ResidentLlama *>(p);
+    if (!r || r->paged || r->kv_format || !r->tf32_prefill
+        || !tf32_prefill_supported() || r->layers.size() > 64) return 0;
+
+    auto eligible = [&](const RbitnetLlamaMatrix &m) { return q4k_mmq_matrix_eligible(*r, m); };
+    uint64_t mask = 0;
+    for (unsigned layer = 0; layer < r->layers.size(); ++layer) {
+        const auto &l = r->layers[layer];
+        if (eligible(l.q) && eligible(l.k) && eligible(l.out) && eligible(l.gate) && eligible(l.up))
+            mask |= uint64_t(1) << layer;
+    }
+    return mask;
+}
+int rbitnet_cuda_llama_configure_q4k_mmq_scope(void *p, uint64_t layers, unsigned tile) {
+    auto *r = static_cast<ResidentLlama *>(p);
+    if (!r || !layers || (tile != 32 && tile != 64)
+        || (layers & ~rbitnet_cuda_llama_q4k_mmq_eligible_layers(p))) return 1;
+    if (!r->q4k_q8_probe) r->q4k_q8_probe.reset(new (std::nothrow) Q4KQ8Probe);
+    if (!r->q4k_q8_probe) return 2;
+    r->q4k_mmq_layers = layers;
+    r->q4k_mmq_tile = tile;
+    return 0;
+}
+int rbitnet_cuda_llama_configure_q4k_mmq(void *p, unsigned layer, unsigned tile) {
+    return layer < 64 ? rbitnet_cuda_llama_configure_q4k_mmq_scope(p, uint64_t(1) << layer, tile) : 1;
+}
+unsigned rbitnet_cuda_llama_q4k_mmq_calls(void *p) {
+    const auto *r = static_cast<ResidentLlama *>(p);
+    return r ? r->q4k_mmq_calls : 0;
+}
+int rbitnet_cuda_llama_enable_q4k_mmq_fused_tile(void *p, unsigned tile) {
+    auto *r = static_cast<ResidentLlama *>(p);
+    if (!r || !r->q4k_mmq_layers || r->q4k_mmq_tile != 64 || (tile != 32 && tile != 64)) return 1;
+    for (unsigned i = 0; i < r->layers.size(); ++i) {
+        if ((r->q4k_mmq_layers & (uint64_t(1) << i)) && r->layers[i].gate.rows != r->layers[i].up.rows)
+            return 1;
+    }
+    r->q4k_mmq_fused_tile = tile;
+    r->q4k_mmq_fused_extra_layers = 0;
+    return 0;
+}
+int rbitnet_cuda_llama_extend_q4k_mmq_fused(void *p, unsigned tile, uint64_t layers) {
+    auto *r = static_cast<ResidentLlama *>(p);
+    if (!r || !r->q4k_mmq_layers || r->layers.size() > 64 || !layers) return 1;
+    uint64_t eligible = 0;
+    for (unsigned i = 0; i < r->layers.size(); ++i) {
+        const auto &l = r->layers[i];
+        if (l.gate.rows == r->cfg.ffn && l.up.rows == r->cfg.ffn
+            && q4k_mmq_matrix_eligible(*r, l.gate) && q4k_mmq_matrix_eligible(*r, l.up))
+            eligible |= uint64_t(1) << i;
+    }
+    if (!eligible || (layers != UINT64_MAX && (layers & ~eligible))) return 1;
+    if (rbitnet_cuda_llama_enable_q4k_mmq_fused_tile(p, tile)) return 1;
+    r->q4k_mmq_fused_extra_layers = layers & eligible;
+    return 0;
+}
+int rbitnet_cuda_llama_enable_q4k_mmq_fused(void *p) {
+    return rbitnet_cuda_llama_enable_q4k_mmq_fused_tile(p, 64);
+}
+unsigned rbitnet_cuda_llama_q4k_mmq_fused_calls(void *p) {
+    const auto *r = static_cast<ResidentLlama *>(p);
+    return r ? r->q4k_mmq_fused_calls : 0;
+}
+int rbitnet_cuda_llama_enable_q4k_q8_tile32(void *p) {
+    auto *r = static_cast<ResidentLlama *>(p);
+    if (!r || !r->q4k_q8_probe || r->q4k_q8_probe->passes != 2) return 1;
+    r->q4k_q8_probe->full_block_tile32 = true;
+    return 0;
+}
+int rbitnet_cuda_llama_configure_q4k_q8_shared(void *p, unsigned groups) {
+    auto *r = static_cast<ResidentLlama *>(p);
+    if (!r || !r->q4k_q8_probe || !r->q4k_q8_probe->full_block_tile32 || (groups != 4 && groups != 8))
+        return 1;
+    r->q4k_q8_probe->shared_groups = groups;
+    return 0;
+}
+int rbitnet_cuda_llama_configure_q4k_q8_tile64(void *p, unsigned mode) {
+    auto *r = static_cast<ResidentLlama *>(p);
+    if (!r || !r->q4k_q8_probe || r->q4k_q8_probe->passes != 2
+        || (mode != 1 && mode != 2 && mode != 4))
+        return 1;
+    r->q4k_q8_probe->tile64_mode = mode;
+    return 0;
+}
+int rbitnet_cuda_llama_configure_q4k_q8_attention(void *p, unsigned passes) {
+    auto *r = static_cast<ResidentLlama *>(p);
+    if (!r || !r->q4k_q8_probe || r->layers.size() > 64 || (passes != 2 && passes != 3)) return 1;
+    auto eligible = [&](const RbitnetLlamaMatrix &m) {
+        QuantKind kind;
+        return resident_kind(m.type, kind) && kind == QuantKind::Q4_K && m.cols == r->cfg.embd
+            && m.rows == r->cfg.embd && m.cols % 256 == 0 && m.rows % 16 == 0 && m.row_bytes % 4 == 0
+            && use_tf32_prefill(m.cols, m.rows, LlamaBlock::capacity, true);
+    };
+    uint64_t query = 0, output = 0;
+    for (unsigned i = 0; i < r->layers.size(); ++i) {
+        if (eligible(r->layers[i].q)) query |= uint64_t(1) << i;
+        if (eligible(r->layers[i].out)) output |= uint64_t(1) << i;
+    }
+    if (!(query | output)) return 1;
+    auto &probe = *r->q4k_q8_probe;
+    probe.query_layers = query;
+    probe.output_layers = output;
+    probe.attention_passes = passes;
+    probe.attention_calls = 0;
+    return 0;
+}
+unsigned rbitnet_cuda_llama_q4k_q8_attention_calls(void *p) {
+    const auto *r = static_cast<ResidentLlama *>(p);
+    return r && r->q4k_q8_probe ? r->q4k_q8_probe->attention_calls : 0;
+}
+int rbitnet_cuda_llama_configure_q4k_q8_attention_shared(void *p, unsigned groups) {
+    auto *r = static_cast<ResidentLlama *>(p);
+    if (!r || !r->q4k_q8_probe || r->q4k_q8_probe->attention_passes != 3 || (groups != 2 && groups != 4))
+        return 1;
+    r->q4k_q8_probe->attention_shared_groups = groups;
+    return 0;
+}
+static int configure_q4k_q8_down(ResidentLlama *r, uint64_t layers, unsigned repeats, unsigned passes) {
+    if (!r || r->paged || r->kv_format || !r->tf32_prefill
+        || r->layers.size() > 64 || repeats > 128) return 1;
+    uint64_t eligible = 0;
+    for (unsigned layer = 0; layer < r->layers.size(); ++layer) {
+        const uint64_t bit = uint64_t(1) << layer;
+        const auto &m = r->layers[layer].down;
+        QuantKind kind;
+        if ((layers & bit) && resident_kind(m.type, kind) && kind == QuantKind::Q4_K
+            && m.rows == r->cfg.embd && m.cols == r->cfg.ffn
+            && m.rows % 16 == 0 && m.cols % (256 * q4k_down_splits) == 0 && m.row_bytes % 4 == 0
+            && use_tf32_prefill(m.cols, m.rows, LlamaBlock::capacity, true)) eligible |= bit;
+    }
+    if (!eligible) return 1;
+    if (!r->q4k_q8_down_probe) r->q4k_q8_down_probe.reset(new (std::nothrow) Q4KQ8DownProbe);
+    if (!r->q4k_q8_down_probe) return 2;
+    auto &probe = *r->q4k_q8_down_probe;
+    probe.layers = eligible;
+    probe.passes = passes;
+    probe.repeats = repeats;
+    probe.calls = 0;
+    probe.mmq_layers = 0;
+    probe.mmq_tile = 0;
+    probe.mmq_calls = 0;
+    return 0;
+}
+int rbitnet_cuda_llama_configure_q4k_q8_down(void *p, unsigned layer, unsigned repeats) {
+    if (layer >= 64) return 1;
+    return configure_q4k_q8_down(static_cast<ResidentLlama *>(p), uint64_t(1) << layer, repeats, 2);
+}
+int rbitnet_cuda_llama_configure_q4k_q8_down_scope(void *p, uint64_t layers) {
+    return configure_q4k_q8_down(static_cast<ResidentLlama *>(p), layers, 0, 3);
+}
+static uint64_t q4k_mmq_down_eligible_layers(const ResidentLlama *r) {
+    if (!r || !r->q4k_q8_down_probe || r->q4k_q8_down_probe->passes != 3
+        || !tf32_prefill_supported()) return 0;
+    const uint64_t down_layers = r->q4k_q8_down_probe->layers;
+    uint64_t eligible = 0;
+    for (unsigned layer = 0; layer < r->layers.size(); ++layer) {
+        const uint64_t bit = uint64_t(1) << layer;
+        if ((down_layers & bit) && r->layers[layer].down.rows % 64 == 0) eligible |= bit;
+    }
+    return eligible;
+}
+int rbitnet_cuda_llama_configure_q4k_mmq_down(void *p, unsigned layer, unsigned tile) {
+    if (layer >= 64 || (tile != 32 && tile != 64)) return 1;
+    auto *r = static_cast<ResidentLlama *>(p);
+    const uint64_t bit = uint64_t(1) << layer;
+    if (!(q4k_mmq_down_eligible_layers(r) & bit)) return 1;
+    r->q4k_q8_down_probe->mmq_layers = bit;
+    r->q4k_q8_down_probe->mmq_tile = tile;
+    return 0;
+}
+int rbitnet_cuda_llama_enable_q4k_mmq_down_all(void *p) {
+    auto *r = static_cast<ResidentLlama *>(p);
+    const uint64_t layers = q4k_mmq_down_eligible_layers(r);
+    if (!layers) return 1;
+    r->q4k_q8_down_probe->mmq_layers = layers;
+    r->q4k_q8_down_probe->mmq_tile = 64;
+    return 0;
+}
+unsigned rbitnet_cuda_llama_q4k_mmq_down_calls(void *p) {
+    const auto *r = static_cast<ResidentLlama *>(p);
+    return r && r->q4k_q8_down_probe ? r->q4k_q8_down_probe->mmq_calls : 0;
+}
+unsigned rbitnet_cuda_llama_q4k_q8_down_results(void *p, float *timings) {
+    auto *r = static_cast<ResidentLlama *>(p);
+    if (!r || !r->q4k_q8_down_probe) return 0;
+    const auto &probe = *r->q4k_q8_down_probe;
+    if (timings) std::memcpy(timings, probe.timings, sizeof(probe.timings));
+    return probe.calls;
+}
+int rbitnet_cuda_llama_configure_q6k_q8_scope(void *p, uint64_t down_layers, uint64_t value_layers) {
+    auto *r = static_cast<ResidentLlama *>(p);
+    if (!r || r->paged || r->kv_format || !r->tf32_prefill || r->layers.size() > 64) return 1;
+    auto eligible = [](const RbitnetLlamaMatrix &m, unsigned cols, unsigned rows) {
+        QuantKind kind;
+        return resident_kind(m.type, kind) && kind == QuantKind::Q6_K && m.rows == rows
+            && m.cols == cols && rows && cols && rows % 16 == 0 && cols % 256 == 0
+            && m.row_bytes % 2 == 0;
+    };
+    uint64_t down = 0, value = 0;
+    const auto &c = r->cfg;
+    for (unsigned i = 0; i < r->layers.size(); ++i) {
+        const uint64_t bit = uint64_t(1) << i;
+        const auto &l = r->layers[i];
+        if ((down_layers & bit) && eligible(l.down, c.ffn, c.embd)) down |= bit;
+        if ((value_layers & bit) && eligible(l.v, c.embd, c.kv_heads * c.head_dim)) value |= bit;
+    }
+    if (!(down | value)) return 1;
+    if (!r->q6k_q8_probe) r->q6k_q8_probe.reset(new (std::nothrow) Q6KQ8Probe);
+    if (!r->q6k_q8_probe) return 2;
+    auto &probe = *r->q6k_q8_probe;
+    probe.down_layers = down;
+    probe.value_layers = value;
+    probe.repeats = 0;
+    probe.calls = 0;
+    return 0;
+}
+int rbitnet_cuda_llama_configure_q6k_q8_tile32(void *p, unsigned shared) {
+    auto *r = static_cast<ResidentLlama *>(p);
+    if (!r || !r->q6k_q8_probe || shared > 1) return 1;
+    r->q6k_q8_probe->down_tile32 = true;
+    r->q6k_q8_probe->down_shared = shared != 0;
+    return 0;
+}
+int rbitnet_cuda_llama_configure_q6k_mmq_down(void *p, unsigned tile) {
+    auto *r = static_cast<ResidentLlama *>(p);
+    if (!r || !r->q6k_q8_probe || !r->q6k_q8_probe->down_layers || r->cfg.embd % 64
+        || (tile != 32 && tile != 64) || !tf32_prefill_supported()) return 1;
+    r->q6k_q8_probe->down_mmq_tile = tile;
+    return 0;
+}
+unsigned rbitnet_cuda_llama_q6k_mmq_down_calls(void *p) {
+    const auto *r = static_cast<ResidentLlama *>(p);
+    return r && r->q6k_q8_probe ? r->q6k_q8_probe->down_mmq_calls : 0;
+}
+int rbitnet_cuda_llama_configure_q6k_q8_probe(void *p, unsigned layer, unsigned projection, unsigned repeats) {
+    if (layer >= 64 || projection > 1 || repeats > 128) return 1;
+    const uint64_t bit = uint64_t(1) << layer;
+    const int status = rbitnet_cuda_llama_configure_q6k_q8_scope(p, projection == 0 ? bit : 0,
+        projection == 1 ? bit : 0);
+    if (!status) static_cast<ResidentLlama *>(p)->q6k_q8_probe->repeats = repeats;
+    return status;
+}
+unsigned rbitnet_cuda_llama_q6k_q8_probe_results(void *p, float *timings) {
+    auto *r = static_cast<ResidentLlama *>(p);
+    if (!r || !r->q6k_q8_probe) return 0;
+    const auto &probe = *r->q6k_q8_probe;
+    if (timings) std::memcpy(timings, probe.timings, sizeof(probe.timings));
+    return probe.calls;
+}
+int rbitnet_cuda_llama_enable_prefill_256(void *context) {
+    auto *r = static_cast<ResidentLlama *>(context);
+    if (!r || r->block || r->paged || r->kv_format || !r->tf32_prefill) return 1;
+    r->prefill_capacity = LlamaBlock::wide_capacity;
+    return 0;
+}
+int rbitnet_cuda_llama_enable_tiled_attention(void *context) {
+    auto *r = static_cast<ResidentLlama *>(context);
+    if (!r || r->paged || r->kv_format || !tf32_prefill_supported() || r->cfg.window
+        || r->cfg.head_dim != 128 || r->cfg.heads != 4 * r->cfg.kv_heads) return 1;
+    r->tiled_prefill_attention = true;
+    return 0;
+}
 static int llama_prefill_impl(void *context,const float *embeddings,unsigned pos,unsigned count,
     unsigned mode,float *logits,unsigned *token,bool all) {
     auto *r=static_cast<ResidentLlama*>(context);
-    if(!r || !embeddings || !count || count>LlamaBlock::capacity || pos>=r->cfg.capacity
+    if(!r || !embeddings || !count || count>r->prefill_capacity || pos>=r->cfg.capacity
         || count>r->cfg.capacity-pos || mode>2 || (mode==1 && !logits) || (mode==2 && !token)
         || (all && (!mode || count>LlamaBlock::verify_capacity)))return 1;
     NativeCallCompletion completion(r->stream);
@@ -385,10 +706,41 @@ static int llama_prefill_impl(void *context,const float *embeddings,unsigned pos
     const auto &c=r->cfg;unsigned stride=c.kv_heads*c.head_dim;
     if(!r->block) {
         auto *b=new(std::nothrow) LlamaBlock;if(!b)return 3;
-        if(!b->init(c.embd,c.ffn,stride)) {delete b;return 3;}r->block=b;
+        if(!b->init(c.embd,c.ffn,stride,r->prefill_capacity)) {delete b;return 3;}r->block=b;
+    }
+    const bool tiled_attention = r->tiled_prefill_attention && !all && !r->paged && !r->kv_format
+        && count >= 128 && count % 4 == 0 && c.head_dim == 128
+        && c.heads == 4 * c.kv_heads && c.window == 0;
+    // Reserve split-KV scratch before the optional Q8 workspaces. Tiled attention
+    // needs none, and any later verification graph must keep a stable pointer.
+    const bool split_attention = r->split_kv && !tiled_attention;
+    if (split_attention && !r->block_attention_scratch
+        && !r->alloc(r->block_attention_scratch, r->attention_scratch_size * r->prefill_capacity)) return 3;
+    auto *probe = !all && count >= 64 ? r->q4k_q8_probe.get() : nullptr;
+    const bool full_quantized_block = LlamaBlock::full_quantized_block(count);
+    bool attention_q8 = probe && full_quantized_block && probe->attention_passes;
+    if (attention_q8 && !probe->prepare(c.embd, count, std::max(probe->passes, probe->attention_passes))) {
+        cudaGetLastError();
+        attention_q8 = false;
+    }
+    if (probe && !attention_q8 && !probe->prepare(c.embd, count, probe->passes)) {
+        cudaGetLastError();
+        probe = nullptr;
+    }
+    auto *q6_probe = !all && count >= 64 ? r->q6k_q8_probe.get() : nullptr;
+    if (q6_probe && ((q6_probe->down_layers && !q6_probe->prepare(c.ffn, c.embd, count, true))
+        || (q6_probe->value_layers && !q6_probe->prepare(c.embd, stride, count, false)))) {
+        if (q6_probe->repeats) return 20;
+        cudaGetLastError();
+        q6_probe = nullptr;
+    }
+    auto *down_probe = !all && full_quantized_block ? r->q4k_q8_down_probe.get() : nullptr;
+    if (down_probe && !down_probe->prepare(c.ffn, c.embd, count)) {
+        if (down_probe->repeats) return 22;
+        cudaGetLastError();
+        down_probe = nullptr;
     }
     auto &p=r->block->p;
-    if(r->split_kv && !r->block_attention_scratch && !r->alloc(r->block_attention_scratch,r->attention_scratch_size*LlamaBlock::capacity))return 3;
     if(all && !r->block->init_verify(c.vocab))return 3;
     if(cudaMemcpyAsync(p[0],embeddings,size_t(count)*c.embd*sizeof(float),cudaMemcpyHostToDevice,r->stream)!=cudaSuccess
         || cudaMemcpyAsync(r->position,&pos,sizeof(pos),cudaMemcpyHostToDevice,r->stream)!=cudaSuccess)return 4;
@@ -409,23 +761,97 @@ static int llama_prefill_impl(void *context,const float *embeddings,unsigned pos
     size_t layer_stride=size_t(stride)*c.capacity;
     resident_norm<<<count,256,0,r->stream>>>(p[0],r->layers[0].attn_norm,c.epsilon,c.embd,p[1]);
     for(unsigned il=0;il<c.layers;il++) {
-        const auto &l=r->layers[il];matrix(l.q,p[1],p[2]);matrix(l.k,p[1],p[3]);matrix(l.v,p[1],p[4]);
+        const auto &l=r->layers[il];
+        const uint64_t layer_bit = il < 64 ? uint64_t(1) << il : 0;
+        const bool mmq_input = probe
+            && (count == 64 || full_quantized_block) && probe->scratch_groups >= size_t(c.embd / 32) * count * 2;
+        const bool mmq_layer = mmq_input && (r->q4k_mmq_layers & layer_bit);
+        auto mmq_pack = [&](const float *input) {
+            const unsigned groups = c.embd / 32 * count;
+            pack_q4k_probe_input<2><<<(groups + 3) / 4, 128, 0, r->stream>>>(input, probe->scratch, groups);
+        };
+        auto mmq = [&](const RbitnetLlamaMatrix &m, float *output) {
+            launch_llama_q4k_mmq(m, probe->scratch, count, r->q4k_mmq_tile, output, r->stream);
+            tensor_calls -= uses_tensor(m);
+            ++r->q4k_mmq_calls;
+        };
+        if (mmq_layer) {
+            mmq_pack(p[1]);
+            mmq(l.q,p[2]);
+            mmq(l.k,p[3]);
+        } else if (attention_q8 && (probe->query_layers & layer_bit)) {
+            if (!probe->run_attention(l.q, p[1], p[2], count, r->stream)) return 24;
+            tensor_calls -= uses_tensor(l.q);
+        } else {
+            matrix(l.q,p[1],p[2]);
+        }
+        if (!mmq_layer) matrix(l.k,p[1],p[3]);
+        if (q6_probe && (q6_probe->value_layers & layer_bit)) {
+            if (!q6_probe->run(l.v, p[1], p[4], count, r->stream, uses_tensor(l.v), false)) return 21;
+            tensor_calls -= uses_tensor(l.v);
+        } else {
+            matrix(l.v,p[1],p[4]);
+        }
         dim3 rope(((c.heads+c.kv_heads)*(c.head_dim/2)+255)/256,count);
         if(r->kv_format)r->encoded_layer(p[2],p[3],p[4],il,count,r->block_attention_scratch,p[5]);
         else if(r->paged) {
             paged_resident_rope_kv<<<rope,256,0,r->stream>>>(p[2],p[3],p[4],r->paged->table_k,r->paged->table_v,il,r->frequency,r->position,c.heads,c.kv_heads,c.head_dim,c.rotary);
-            if(r->split_kv)launch_paged_split_attention(r->paged->table_k,r->paged->table_v,il,p[2],r->position,c.kv_heads,c.heads,c.head_dim,c.window,1.0f/sqrtf(float(c.head_dim)),c.capacity,count,r->block_attention_scratch,p[5],r->stream);
+            if(split_attention)launch_paged_split_attention(r->paged->table_k,r->paged->table_v,il,p[2],r->position,c.kv_heads,c.heads,c.head_dim,c.window,1.0f/sqrtf(float(c.head_dim)),c.capacity,count,r->block_attention_scratch,p[5],r->stream);
             else paged_resident_attention<<<dim3(c.heads,count),128,c.capacity*sizeof(float),r->stream>>>(r->paged->table_k,r->paged->table_v,il,p[2],r->position,c.kv_heads,c.heads,c.head_dim,c.window,1.0f/sqrtf(float(c.head_dim)),p[5]);
         } else {
         resident_rope_kv<<<rope,256,0,r->stream>>>(p[2],p[3],p[4],r->kv_k+il*layer_stride,r->kv_v+il*layer_stride,r->frequency,r->position,c.heads,c.kv_heads,c.head_dim,c.rotary);
-        if(r->split_kv)launch_split_attention(r->kv_k+il*layer_stride,r->kv_v+il*layer_stride,p[2],r->position,c.kv_heads,c.heads,c.head_dim,c.window,1.0f/sqrtf(float(c.head_dim)),c.capacity,count,r->block_attention_scratch,p[5],r->stream);
+        if(tiled_attention)llama_tiled_prefill_attention_f32<<<dim3(c.kv_heads,count/4),512,0,r->stream>>>(r->kv_k+il*layer_stride,r->kv_v+il*layer_stride,p[2],r->position,c.kv_heads,p[5]);
+        else if(split_attention)launch_split_attention(r->kv_k+il*layer_stride,r->kv_v+il*layer_stride,p[2],r->position,c.kv_heads,c.heads,c.head_dim,c.window,1.0f/sqrtf(float(c.head_dim)),c.capacity,count,r->block_attention_scratch,p[5],r->stream);
         else resident_attention<<<dim3(c.heads,count),128,c.capacity*sizeof(float),r->stream>>>(r->kv_k+il*layer_stride,r->kv_v+il*layer_stride,p[2],r->position,c.kv_heads,c.heads,c.head_dim,c.window,1.0f/sqrtf(float(c.head_dim)),p[5]);
         }
-        matrix(l.out,p[5],p[6]);
+        if (mmq_layer) {
+            mmq_pack(p[5]);
+            mmq(l.out,p[6]);
+        } else if (attention_q8 && (probe->output_layers & layer_bit)) {
+            if (!probe->run_attention(l.out, p[5], p[6], count, r->stream)) return 24;
+            tensor_calls -= uses_tensor(l.out);
+        } else {
+            matrix(l.out,p[5],p[6]);
+        }
         resident_norm<<<count,256,0,r->stream>>>(p[0],l.ffn_norm,c.epsilon,c.embd,p[1],p[6]);
-        matrix(l.gate,p[1],p[7]);matrix(l.up,p[1],p[8]);
-        resident_silu<<<(count*c.ffn+255)/256,256,0,r->stream>>>(p[7],p[8],count*c.ffn);
-        matrix(l.down,p[7],p[6]);
+        const unsigned fused_tile = r->q4k_mmq_fused_tile;
+        const bool fused_extra = mmq_input && count == LlamaBlock::wide_capacity
+            && (r->q4k_mmq_fused_extra_layers & layer_bit);
+        const bool fused_ffn = (mmq_layer || fused_extra) && fused_tile && r->q4k_mmq_tile == 64
+            && l.gate.rows == l.up.rows;
+        if (fused_ffn) {
+            mmq_pack(p[1]);
+            if (fused_tile == 32)
+                launch_llama_q4k_mmq_gate_up<32>(l.gate, l.up, probe->scratch, count, p[7], r->stream);
+            else
+                launch_llama_q4k_mmq_gate_up<64>(l.gate, l.up, probe->scratch, count, p[7], r->stream);
+            tensor_calls -= uses_tensor(l.gate) + uses_tensor(l.up);
+            r->q4k_mmq_calls += 2;
+            ++r->q4k_mmq_fused_calls;
+        } else if (mmq_layer) {
+            mmq_pack(p[1]);
+            mmq(l.gate,p[7]);
+            mmq(l.up,p[8]);
+        } else if (probe && il >= probe->first_layer && il < probe->end_layer) {
+            const bool paired = il >= probe->first_up && il < probe->end_up;
+            if (!probe->run(l.gate, l.up, p[1], count, p[7], p[8], r->stream, paired)) return 17;
+            tensor_calls -= uses_tensor(l.gate) + (paired && uses_tensor(l.up));
+            if (!paired) matrix(l.up,p[1],p[8]);
+        } else {
+            matrix(l.gate,p[1],p[7]);
+            matrix(l.up,p[1],p[8]);
+        }
+        if (!fused_ffn)
+            resident_silu<<<(count*c.ffn+255)/256,256,0,r->stream>>>(p[7],p[8],count*c.ffn);
+        if (down_probe && (down_probe->layers & layer_bit)) {
+            if (!down_probe->run(l.down, p[7], p[6], count, r->stream, il)) return 23;
+            tensor_calls -= uses_tensor(l.down);
+        } else if (q6_probe && (q6_probe->down_layers & layer_bit)) {
+            if (!q6_probe->run(l.down, p[7], p[6], count, r->stream, uses_tensor(l.down), true)) return 21;
+            tensor_calls -= uses_tensor(l.down);
+        } else {
+            matrix(l.down,p[7],p[6]);
+        }
         if(il+1<c.layers)resident_norm<<<count,256,0,r->stream>>>(p[0],r->layers[il+1].attn_norm,c.epsilon,c.embd,p[1],p[6]);
         else resident_add<<<(count*c.embd+255)/256,256,0,r->stream>>>(p[0],p[6],count*c.embd);
     }

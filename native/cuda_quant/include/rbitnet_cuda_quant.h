@@ -270,6 +270,56 @@ RBITNET_CUDA_API unsigned rbitnet_cuda_llama_tensor_gemm_calls(void*);
 RBITNET_CUDA_API int rbitnet_cuda_llama_configure_tensor_prefill(void*,unsigned enabled);
 /* Select ordered layer projections for speculative verification before the first block. */
 RBITNET_CUDA_API int rbitnet_cuda_llama_configure_ordered_verify(void*,unsigned enabled);
+/* Optional dense block capacity, selected before the first prefill or verification. */
+RBITNET_CUDA_API int rbitnet_cuda_llama_enable_prefill_256(void *context);
+RBITNET_CUDA_API int rbitnet_cuda_llama_enable_tiled_attention(void *context);
+/* Scoped diagnostic over consecutive FFN layers. Timed runs use one gate.
+ * Optional timings are TF32, packing, and packing plus GEMM, in ms. */
+RBITNET_CUDA_API int rbitnet_cuda_llama_configure_q4k_q8_ffn(void *context, unsigned first_layer,
+    unsigned layers, unsigned passes, unsigned repeats, unsigned up_layers);
+RBITNET_CUDA_API unsigned rbitnet_cuda_llama_q4k_q8_probe_results(void *context, float *timings);
+RBITNET_CUDA_API int rbitnet_cuda_llama_enable_q4k_q8_tile32(void *context);
+RBITNET_CUDA_API int rbitnet_cuda_llama_configure_q4k_q8_shared(void *context, unsigned groups);
+/* Select a 64-token gate/up tile. Mode 1 reads directly, mode 2 or 4 stages that many groups. */
+RBITNET_CUDA_API int rbitnet_cuda_llama_configure_q4k_q8_tile64(void *context, unsigned mode);
+RBITNET_CUDA_API int rbitnet_cuda_llama_configure_q4k_q8_attention(void *context, unsigned passes);
+RBITNET_CUDA_API int rbitnet_cuda_llama_configure_q4k_q8_attention_shared(void *context, unsigned groups);
+RBITNET_CUDA_API unsigned rbitnet_cuda_llama_q4k_q8_attention_calls(void *context);
+/* Single Q4_K down projection diagnostic on full prefill blocks. Timings
+ * report TF32x3, packing, and packing plus the tiled product and reduction. */
+RBITNET_CUDA_API int rbitnet_cuda_llama_configure_q4k_q8_down(void *context, unsigned layer,
+    unsigned repeats);
+/* Apply the tiled kernel to eligible Q4_K down projections in the layer mask. */
+RBITNET_CUDA_API int rbitnet_cuda_llama_configure_q4k_q8_down_scope(void *context, uint64_t layers);
+RBITNET_CUDA_API unsigned rbitnet_cuda_llama_q4k_q8_down_results(void *context, float *timings);
+/* Replace one already enabled three-pass Q4_K down projection with shared-memory MMQ. */
+RBITNET_CUDA_API int rbitnet_cuda_llama_configure_q4k_mmq_down(void *context, unsigned layer, unsigned tile);
+/* Use the 64-token MMQ tile for every eligible three-pass Q4_K down projection. */
+RBITNET_CUDA_API int rbitnet_cuda_llama_enable_q4k_mmq_down_all(void *context);
+RBITNET_CUDA_API unsigned rbitnet_cuda_llama_q4k_mmq_down_calls(void *context);
+/* Scoped Q6_K diagnostic. Projection 0 selects down and 1 selects value.
+ * Optional timings are the incumbent, Q8 packing, and packing plus GEMM, in ms. */
+RBITNET_CUDA_API int rbitnet_cuda_llama_configure_q6k_q8_probe(void *context, unsigned layer,
+    unsigned projection, unsigned repeats);
+/* Apply Q8 to compatible Q6_K projections selected by the layer masks. */
+RBITNET_CUDA_API int rbitnet_cuda_llama_configure_q6k_q8_scope(void *context,
+    uint64_t down_layers, uint64_t value_layers);
+/* Select the experimental 32-token down tile with direct or shared activations. */
+RBITNET_CUDA_API int rbitnet_cuda_llama_configure_q6k_q8_tile32(void *context, unsigned shared);
+/* Stage weights and both activation passes for eligible Q6_K down layers. */
+RBITNET_CUDA_API int rbitnet_cuda_llama_configure_q6k_mmq_down(void *context, unsigned tile);
+RBITNET_CUDA_API unsigned rbitnet_cuda_llama_q6k_mmq_down_calls(void *context);
+RBITNET_CUDA_API unsigned rbitnet_cuda_llama_q6k_q8_probe_results(void *context, float *timings);
+/* Native two-pass Q4_K MMQ for the selected layer's Q, K, output, gate and up projections. */
+RBITNET_CUDA_API int rbitnet_cuda_llama_configure_q4k_mmq(void *context, unsigned layer, unsigned tile);
+RBITNET_CUDA_API uint64_t rbitnet_cuda_llama_q4k_mmq_eligible_layers(void *context);
+RBITNET_CUDA_API int rbitnet_cuda_llama_configure_q4k_mmq_scope(void *context, uint64_t layers, unsigned tile);
+RBITNET_CUDA_API unsigned rbitnet_cuda_llama_q4k_mmq_calls(void *context);
+RBITNET_CUDA_API int rbitnet_cuda_llama_enable_q4k_mmq_fused(void *context);
+RBITNET_CUDA_API int rbitnet_cuda_llama_enable_q4k_mmq_fused_tile(void *context, unsigned tile);
+/* Extend only the fused FFN on wide prefill blocks. UINT64_MAX selects all eligible layers. */
+RBITNET_CUDA_API int rbitnet_cuda_llama_extend_q4k_mmq_fused(void *context, unsigned tile, uint64_t layers);
+RBITNET_CUDA_API unsigned rbitnet_cuda_llama_q4k_mmq_fused_calls(void *context);
 RBITNET_CUDA_API unsigned rbitnet_cuda_qwen_split_attention_layers(void*);
 
 /* Diagnostic split-KV oracle runner, using host arrays. The same captured
