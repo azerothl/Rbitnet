@@ -145,7 +145,7 @@ __global__ void llama_q6k_mmq_fp32(const uint8_t *weights, size_t row_bytes,
     constexpr unsigned rows_per_tile = 64, groups_per_tile = 4, passes = 2, groups_per_block = 16;
     __shared__ uint32_t staged_weights[groups_per_tile][rows_per_tile][4];
     __shared__ float staged_scales[groups_per_tile][rows_per_tile];
-    __shared__ Q6Q8ActivationGroup staged_activations[groups_per_tile * passes * tile];
+    __shared__ __align__(16) Q6Q8ActivationGroup staged_activations[groups_per_tile * passes * tile];
 
     const unsigned row_base = blockIdx.x * rows_per_tile, token_base = blockIdx.y * tile;
     const unsigned lane = threadIdx.x % 32, warp = threadIdx.x / 32, sub_lane = lane % 4;
@@ -163,7 +163,7 @@ __global__ void llama_q6k_mmq_fp32(const uint8_t *weights, size_t row_bytes,
         const auto *weight = weight_row_data + size_t(block) * 210;
         const float d = fp16_bits_to_f32(*reinterpret_cast<const uint16_t *>(weight + 208));
         for (unsigned group = 0; group < groups_per_block; group += groups_per_tile) {
-            stage_prefill_q8_activations<passes, groups_per_tile, tile>(
+            stage_mmq_activations<passes, groups_per_tile, tile>(
                 staged_activations, activation, block * groups_per_block + group, token_base, groups, tokens);
             #pragma unroll
             for (unsigned k = 0; k < groups_per_tile; ++k) {
@@ -188,15 +188,15 @@ __global__ void llama_q6k_mmq_fp32(const uint8_t *weights, size_t row_bytes,
                 for (unsigned t = 0; t < tile / 8; ++t) {
                     #pragma unroll
                     for (unsigned pass = 0; pass < passes; ++pass) {
-                        const auto *x = staged_activations + (k * passes + pass) * tile + t * 8;
+                        const auto *x = staged_activations + (pass * tile + t * 8) * groups_per_tile + k;
                         int dot[4];
                         asm("mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32 "
                             "{%0,%1,%2,%3},{%4,%5},{%6},{0,0,0,0};"
                             : "=r"(dot[0]), "=r"(dot[1]), "=r"(dot[2]), "=r"(dot[3])
-                            : "r"(a0), "r"(a1), "r"(x[lane / 4].words[sub_lane]));
+                            : "r"(a0), "r"(a1), "r"(x[(lane / 4) * groups_per_tile].words[sub_lane]));
                         #pragma unroll
                         for (unsigned i = 0; i < 2; ++i) {
-                            const float scale = x[sub_lane * 2 + i].scale;
+                            const float scale = x[(sub_lane * 2 + i) * groups_per_tile].scale;
                             total[t][i] = fmaf(s0 * scale, float(dot[i]), total[t][i]);
                             total[t][i + 2] = fmaf(s1 * scale, float(dot[i + 2]), total[t][i + 2]);
                         }

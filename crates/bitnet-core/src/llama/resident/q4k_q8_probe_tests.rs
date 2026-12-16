@@ -251,6 +251,10 @@ fn optional_llama_8b_native_mmq() {
         };
         u64::from((mask & !scope).count_ones())
     });
+    // Hash the full vocabulary at every forced position, including the decode
+    // steps. A shared kernel change could otherwise affect both references.
+    use sha2::{Digest, Sha256};
+    let mut logits_digest = Sha256::new();
     let mut against_tf32 = LogitComparison::default();
     let mut against_control = LogitComparison::default();
     let mut by_length =
@@ -306,6 +310,9 @@ fn optional_llama_8b_native_mmq() {
             "{count} tokens, Q6_K auto MMQ down launches"
         );
         for (offset, &next) in ids[count..count + FORCED_POSITIONS].iter().enumerate() {
+            for logit in &actual {
+                logits_digest.update(logit.to_le_bytes());
+            }
             against_tf32.add(&reference[offset], &actual, next as usize);
             against_control.add(&current[offset], &actual, next as usize);
             let (tf32_score, control_score) = by_length.entry(count).or_default();
@@ -342,6 +349,11 @@ fn optional_llama_8b_native_mmq() {
                 score.positions, score.max_scaled_abs, score.max_kl, score.max_nll_delta,
                 score.argmax_changes, score.within_tolerance());
     }
+    let digest = format!("{:x}", logits_digest.finalize());
+    eprintln!("NATIVE_MMQ_SHA256 {digest}");
+    if let Ok(expected) = std::env::var("RBITNET_TEST_NATIVE_MMQ_SHA256") {
+        assert_eq!(digest, expected, "forced logits differ from the baseline");
+    }
     assert!(scores.iter().all(|(_, score)| score.within_tolerance()));
 }
 
@@ -367,4 +379,104 @@ fn set_optimized_q8_prefill() {
     ] {
         std::env::set_var(format!("RBITNET_CUDA_PREFILL_{setting}"), value);
     }
+}
+
+#[test]
+fn optional_llama_1b_native_mmq() {
+    use sha2::{Digest, Sha256};
+    let Ok(scope) = std::env::var("RBITNET_TEST_NATIVE_MMQ_1B") else {
+        return;
+    };
+    let mask = u16::from_str_radix(&scope, 16).unwrap();
+    let layers = u64::from(mask.count_ones());
+    assert!(layers > 0);
+    let weights = std::env::var("RBITNET_TEST_GGUF").unwrap();
+    let tokenizer =
+        tokenizers::Tokenizer::from_file(std::env::var("RBITNET_TOKENIZER").unwrap()).unwrap();
+    let archive =
+        std::sync::Arc::new(crate::gguf::GgufArchive::mmap_path(weights.as_ref()).unwrap());
+    let model =
+        LlamaModel::from_gguf_arc_for_backend(archive, crate::backend::BackendKind::Cuda).unwrap();
+    assert_eq!(
+        (model.cfg.n_embd, model.cfg.n_ff, model.cfg.n_layer),
+        (2048, 8192, 16)
+    );
+
+    let _env = PrefillEnvironment::clear();
+    std::env::set_var("RBITNET_CUDA_PREFILL", "1");
+    std::env::set_var("RBITNET_CUDA_PREFILL_TF32X3", "1");
+    std::env::set_var("RBITNET_CUDA_PREFILL_TOKENS", "256");
+    let mut tf32 = Resident::new(&model).unwrap();
+    std::env::set_var("RBITNET_CUDA_PREFILL_Q4K_MMQ", format!("mask:{scope}"));
+    for (setting, value) in [
+        ("Q4K_MMQ_FUSED", "1"),
+        ("Q4K_MMQ_FUSED_TILE", "64"),
+        ("Q4K_Q8_DOWN", "1"),
+        ("Q4K_MMQ_DOWN", "all"),
+        ("Q6K_Q8", "down"),
+        ("Q6K_MMQ_DOWN", "64"),
+    ] {
+        std::env::set_var(format!("RBITNET_CUDA_PREFILL_{setting}"), value);
+    }
+    let mut candidate = Resident::new(&model).unwrap();
+    let mut digest = Sha256::new();
+    let mut score = LogitComparison::default();
+    for text in MMQ_TEST_PROMPTS {
+        let tokens = tokenizer.encode(text.repeat(100), true).unwrap();
+        let ids = tokens.get_ids();
+        for count in [63, 64, 128, 256, 257, 1024] {
+            let mut reference = tf32.prefill(&model, &ids[..count], 0, false).unwrap().0;
+            let before = crate::perf::snapshot();
+            let mut actual = candidate
+                .prefill(&model, &ids[..count], 0, false)
+                .unwrap()
+                .0;
+            let after = crate::perf::snapshot();
+            let blocks = match count {
+                63 => 0,
+                1024 => 4,
+                _ => 1,
+            };
+            let down = if count >= 128 { blocks * 8 } else { 0 };
+            assert_eq!(
+                after.gpu_llama_q4k_mmq_calls - before.gpu_llama_q4k_mmq_calls,
+                blocks * layers * 5
+            );
+            assert_eq!(
+                after.gpu_llama_q4k_mmq_fused_calls - before.gpu_llama_q4k_mmq_fused_calls,
+                blocks * layers
+            );
+            assert_eq!(
+                after.gpu_llama_q4k_mmq_down_calls - before.gpu_llama_q4k_mmq_down_calls,
+                down
+            );
+            assert_eq!(
+                after.gpu_llama_q6k_mmq_down_calls - before.gpu_llama_q6k_mmq_down_calls,
+                down
+            );
+            for (offset, &next) in ids[count..count + FORCED_POSITIONS].iter().enumerate() {
+                for logit in &actual {
+                    digest.update(logit.to_le_bytes());
+                }
+                score.add(&reference, &actual, next as usize);
+                if offset + 1 < FORCED_POSITIONS {
+                    reference = tf32.forward(&model, next, count + offset, true).unwrap();
+                    actual = candidate
+                        .forward(&model, next, count + offset, true)
+                        .unwrap();
+                }
+            }
+        }
+    }
+    assert_eq!(
+        score.positions,
+        MMQ_TEST_PROMPTS.len() * 6 * FORCED_POSITIONS
+    );
+    eprintln!("NATIVE_MMQ_LOGITS_1B mask={scope} positions={} max_scaled_abs={:.8e} max_kl={:.8e} max_nll_delta={:.8e} argmax_changes={} within_tolerance={}", score.positions, score.max_scaled_abs, score.max_kl, score.max_nll_delta, score.argmax_changes, score.within_tolerance());
+    let digest = format!("{:x}", digest.finalize());
+    eprintln!("NATIVE_MMQ_1B_SHA256 {digest}");
+    if let Ok(expected) = std::env::var("RBITNET_TEST_NATIVE_MMQ_SHA256") {
+        assert_eq!(digest, expected);
+    }
+    assert!(score.within_tolerance());
 }

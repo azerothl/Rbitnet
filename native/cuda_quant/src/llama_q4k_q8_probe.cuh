@@ -3,7 +3,7 @@
 struct Q8ActivationGroup {
     uint32_t words[8];
     float scale;
-    int sum;
+    float sum; // Exact for a group of 32 signed bytes, converted once at pack time.
 };
 
 static constexpr unsigned q4k_probe_token_tiles = 2;
@@ -29,7 +29,7 @@ __device__ void pack_probe_group(const float *input, Activation *quantized,
             int sum = q;
             for (int stride = 16; stride; stride /= 2)
                 sum += __shfl_xor_sync(active, sum, stride);
-            if (lane == 0) out.sum = sum;
+            if (lane == 0) out.sum = float(sum);
         }
         if (lane % 4 == 0) out.words[lane / 4] = word;
         if (lane == 0) out.scale = scale;
@@ -42,6 +42,31 @@ __global__ void pack_q4k_probe_input(const float *input, Q8ActivationGroup *quan
                                     unsigned groups) {
     const unsigned group = blockIdx.x * (blockDim.x / 32) + threadIdx.x / 32;
     if (group < groups) pack_probe_group<32, passes>(input, quantized, groups, group, threadIdx.x % 32);
+}
+
+// Only full MMQ tiles use this layout. A pair of Q4_K groups or four Q6_K
+// groups occupy 80 bytes per token. Keep them together so the warp can copy
+// five aligned vectors and read four consecutive words without bank conflicts.
+template<unsigned passes, unsigned groups_per_tile, unsigned tile, typename Activation>
+__device__ __forceinline__ void stage_mmq_activations(
+    Activation *staged, const Activation *activation, unsigned group_base,
+    unsigned token_base, unsigned groups, unsigned tokens) {
+#if __CUDA_ARCH__ >= 800
+    constexpr unsigned vectors = sizeof(Activation) * groups_per_tile / 16;
+    static_assert(sizeof(Activation) * groups_per_tile == 80);
+    // MMQ requires 256-column weight blocks, so every token and group_base
+    // starts on a multiple of 16 bytes. All three callers launch 128 threads.
+    #pragma unroll
+    for (unsigned piece = threadIdx.x; piece < passes * tile * vectors; piece += 128) {
+        const unsigned pt = piece / vectors;
+        const unsigned token = token_base + pt % tile;
+        const size_t offset = (size_t(pt / tile) * tokens + token) * groups + group_base;
+        const auto *src = reinterpret_cast<const uint8_t *>(activation + offset);
+        __pipeline_memcpy_async(reinterpret_cast<uint8_t *>(staged) + 16 * piece,
+                                src + 16 * (piece % vectors), 16);
+    }
+    __pipeline_commit();
+#endif
 }
 
 template<unsigned passes, unsigned shared_groups, unsigned tile_tokens, typename Activation>
@@ -147,7 +172,7 @@ __device__ __forceinline__ void q4k_q8_probe_gemm_impl(const uint8_t *weights, s
             for (unsigned pass = 0; pass < passes; ++pass) {
                 uint32_t b0 = 0, b1 = 0;
                 float scale = 0;
-                int sum = 0;
+                float sum = 0;
                 if (activation_token < tokens) {
                     const Q8ActivationGroup *b;
                     if constexpr (shared_groups > 0)
@@ -169,13 +194,13 @@ __device__ __forceinline__ void q4k_q8_probe_gemm_impl(const uint8_t *weights, s
                 for (unsigned t = 0; t < 2; ++t) {
                     const unsigned source_lane = (sub_lane * 2 + t) * 4;
                     const float input_scale = __shfl_sync(0xffffffffu, scale, source_lane);
-                    const int input_sum = __shfl_sync(0xffffffffu, sum, source_lane);
+                    const float input_sum = __shfl_sync(0xffffffffu, sum, source_lane);
                     #pragma unroll
                     for (unsigned row = 0; row < 2; ++row) {
                         // Sum((scale_w * q4 - min_w) * scale_x * q8).
                         const unsigned i = row * 2 + t;
                         const float corrected_dot = fmaf(weight_scale[row], float(dot[i]),
-                                                          -weight_min[row] * float(input_sum));
+                                                          -weight_min[row] * input_sum);
                         total[tile][i] = fmaf(input_scale, corrected_dot, total[tile][i]);
                     }
                 }
