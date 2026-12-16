@@ -1559,39 +1559,49 @@ unsafe fn write_i2s_i8_reused_rows_avx2(
     let n_tokens = acts.len();
     let n = acts[0].qs.len();
     let base = payload.as_ptr();
-    for local in 0..rows {
-        let row = base.add((first + local) * row_bytes);
-        let mut token = 0usize;
+    // Keep four activation vectors hot across a small panel of weights.
+    // For a 6,912-wide projection this is 27 KiB of activations and 13.5 KiB
+    // of weights, instead of revisiting all 864 KiB of a 128-token batch
+    // before each row. Neither the integer dot nor its reduction changes.
+    const PANEL_ROWS: usize = 8;
+    for start in (0..rows).step_by(PANEL_ROWS) {
+        let end = (start + PANEL_ROWS).min(rows);
+        let mut token = 0;
         while token + 4 <= n_tokens {
-            let dots = dot_i2s_i8_avx2_x4(
-                row,
-                acts[token].qs.as_ptr(),
-                acts[token + 1].qs.as_ptr(),
-                acts[token + 2].qs.as_ptr(),
-                acts[token + 3].qs.as_ptr(),
-                n,
-            );
-            for k in 0..4 {
-                let act = &acts[token + k];
-                let value = if act.inv_scale == 0.0 {
-                    0.0
-                } else {
-                    (dots[k] - act.sum) as f32 * act.inv_scale
-                };
-                block[local * n_tokens + token + k] = value;
+            let group = &acts[token..token + 4];
+            for local in start..end {
+                let row = base.add((first + local) * row_bytes);
+                let dots = dot_i2s_i8_avx2_x4(
+                    row,
+                    group[0].qs.as_ptr(),
+                    group[1].qs.as_ptr(),
+                    group[2].qs.as_ptr(),
+                    group[3].qs.as_ptr(),
+                    n,
+                );
+                for k in 0..4 {
+                    let act = &group[k];
+                    let value = if act.inv_scale == 0.0 {
+                        0.0
+                    } else {
+                        (dots[k] - act.sum) as f32 * act.inv_scale
+                    };
+                    block[local * n_tokens + token + k] = value;
+                }
             }
             token += 4;
         }
-        while token < n_tokens {
-            let act = &acts[token];
-            let value = if act.inv_scale == 0.0 {
-                0.0
-            } else {
-                let raw = dot_i2s_i8_avx2(row, act.qs.as_ptr(), n);
-                (raw - act.sum) as f32 * act.inv_scale
-            };
-            block[local * n_tokens + token] = value;
-            token += 1;
+        for (t, act) in acts.iter().enumerate().skip(token) {
+            for local in start..end {
+                let row = base.add((first + local) * row_bytes);
+                let value = if act.inv_scale == 0.0 {
+                    0.0
+                } else {
+                    let raw = dot_i2s_i8_avx2(row, act.qs.as_ptr(), n);
+                    (raw - act.sum) as f32 * act.inv_scale
+                };
+                block[local * n_tokens + t] = value;
+            }
         }
     }
 }
@@ -1988,20 +1998,18 @@ fn matvec_i2s_i8_batch(
     ne0: usize,
     ne1: usize,
 ) -> Result<Vec<f32>> {
+    if n_tokens == 0 || ne1 == 0 {
+        return Ok(Vec::new());
+    }
+    if n_tokens == 1 {
+        // Decode already quantizes the input and owns its output buffer.
+        return dispatch_i2s_matvec(payload, row_bytes, &xs[..ne0], ne1);
+    }
     let acts: Vec<I2sI8Act> = (0..n_tokens)
         .map(|token| quantize_i2s_i8(&xs[token * ne0..(token + 1) * ne0]))
         .collect();
     let mut y = vec![0.0f32; n_tokens.saturating_mul(ne1)];
-    if n_tokens == 0 || ne1 == 0 {
-        return Ok(y);
-    }
     let pool = quant_matvec_thread_pool();
-    if n_tokens == 1 {
-        // Decode GEMV: keep the tuned single-token path (four-worker cap).
-        let single = dispatch_i2s_matvec(payload, row_bytes, &xs[..ne0], ne1)?;
-        y[..ne1].copy_from_slice(&single);
-        return Ok(y);
-    }
     // One zmm-friendly activation copy, shared by every row chunk (the
     // per-chunk variant re-allocated ~320 KB per projection per thread).
     let mut zmm_acts: Vec<i8> = Vec::new();
@@ -2055,15 +2063,8 @@ fn matvec_i2s_i8_batch(
             scatter_i2s_token_major(&block, chunk_start, n_tokens, ne1, &mut y);
         }
     }
-    for token in 0..n_tokens {
-        apply_i2s_scale(
-            36,
-            payload,
-            row_bytes,
-            ne1,
-            &mut y[token * ne1..(token + 1) * ne1],
-        )?;
-    }
+    // Every token uses the same tensor-wide scale trailer.
+    apply_i2s_scale(36, payload, row_bytes, ne1, &mut y)?;
     Ok(y)
 }
 
@@ -4118,6 +4119,65 @@ mod tests {
                 (value - scalar).abs() < 1e-3,
                 "row {row} y={value} scalar={scalar}"
             );
+        }
+    }
+
+    #[test]
+    fn i2s_i8_batch_empty_and_single_token_match_dispatch() {
+        let n = 256;
+        let row_bytes = n / 4;
+        let rows = 9;
+        let mut payload = vec![0x16; rows * row_bytes];
+        payload.extend_from_slice(&0.375f32.to_le_bytes());
+        let xs = vec![0.25; n];
+        for (tokens, height) in [(0, rows), (1, 0), (3, 0)] {
+            let y = matvec_i2s_i8_batch(&[], row_bytes, &[], tokens, n, height).unwrap();
+            assert!(y.is_empty());
+        }
+        let y = matvec_i2s_i8_batch(&payload, row_bytes, &xs, 1, n, rows).unwrap();
+        assert_eq!(y, dispatch_i2s_matvec(&payload, row_bytes, &xs, rows).unwrap());
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn i2s_avx2_panels_cover_offsets_token_tails_and_partial_rows() {
+        if !std::arch::is_x86_feature_detected!("avx2") {
+            return;
+        }
+        // Exercise the panel boundary directly, independent of pool size.
+        let first = 3;
+        let rows = 19;
+        for n in [256, 2048, 6912] {
+            let row_bytes = n / 4;
+            let payload: Vec<u8> = (0..(first + rows) * row_bytes)
+                .map(|i| ((i * 17 + 3) % 251) as u8)
+                .collect();
+            let acts: Vec<_> = (0..11)
+                .map(|token| {
+                    let mut x: Vec<_> = (0..n)
+                        .map(|i| ((i * 13 + token * 7) % 29) as f32 * 0.05 - 0.4)
+                        .collect();
+                    if token == 2 || token == 9 {
+                        x.fill(0.0);
+                    }
+                    quantize_i2s_i8(&x)
+                })
+                .collect();
+            for tokens in [2, 4, 5, 6, 11] {
+                let mut block = vec![f32::NAN; rows * tokens];
+                unsafe {
+                    write_i2s_i8_reused_rows_avx2(
+                        &payload, row_bytes, first, rows, &acts[..tokens], &mut block,
+                    );
+                }
+                for (token, act) in acts[..tokens].iter().enumerate() {
+                    let mut expected = vec![0.0; rows];
+                    fill_i2s_i8(&payload, row_bytes, first, &mut expected, act);
+                    for row in 0..rows {
+                        assert_eq!(block[row * tokens + token], expected[row]);
+                    }
+                }
+            }
         }
     }
 
