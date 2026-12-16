@@ -1,0 +1,291 @@
+{
+  "nsight_systems": "2026.1.3",
+  "model": "llama31-8b",
+  "profile": "mmq-8b",
+  "cli_sha256": "f47e1137fbaa766d67a15132bab41bdf3b887316d1f947866cda0f7aec9a44bb",
+  "input_tokens": 1024,
+  "output_tokens": 64,
+  "warmups": 1,
+  "requests": 2,
+  "decode_graphs_per_request": 63,
+  "matvec_per_graph": 225,
+  "aggregation": "prefill medians across 2 requests, decode medians across 126 graphs; kernel launches are counts",
+  "builds": {
+    "reference": {
+      "dll_sha256": "2ada76ad2acd8e7759c67c9877dacdceb9fdaaef4307219892c22b4ad74efab4",
+      "prefill_ms": {
+        "GPU span": 722.6485,
+        "GPU sum": 691.3878,
+        "attention F32 tiled": 94.7356,
+        "down Q4_K MMQ": 74.8635,
+        "down Q6_K MMQ": 70.8523,
+        "down TF32x3": 47.8327,
+        "gate/up/SiLU fused": 201.786,
+        "kernel launches": 1912.0,
+        "key Q4_K MMQ": 12.5591,
+        "key TF32x3": 11.6292,
+        "other": 18.6624,
+        "output Q4_K MMQ": 34.4058,
+        "output Q4_K Q8": 11.5026,
+        "query Q4_K MMQ": 34.6643,
+        "query Q4_K Q8": 11.4959,
+        "value TF32x3": 66.3984
+      },
+      "kernel_ms": {
+        "llama_q4k_mmq_fp32": 156.4927,
+        "llama_q4k_mmq_gate_up_silu": 201.786,
+        "llama_q6k_mmq_fp32": 70.8523,
+        "llama_tiled_prefill_attention_f32": 94.7356,
+        "pack_q4k_probe_input": 10.3422,
+        "pack_q6k_probe_input": 1.7442,
+        "q4k_q8_shared_probe_gemm": 22.9985,
+        "quant_matvec_kernel": 0.8342,
+        "quant_prefill_tf32x3": 125.8603,
+        "reduce_q4k_down_partials": 0.636,
+        "reduce_q6k_probe_splits": 0.6362,
+        "resident_add": 0.038,
+        "resident_argmax": 0.0049,
+        "resident_norm": 3.5326,
+        "resident_rope_kv": 0.8941
+      },
+      "per_decode_token_ms": {
+        "GEMV": 9.4411,
+        "GPU sum": 11.2655,
+        "attention": 1.1641,
+        "down": 3.1579,
+        "gate": 1.6461,
+        "head": 0.7917,
+        "key": 0.2307,
+        "other": 0.6263,
+        "output": 0.6396,
+        "query": 0.6355,
+        "up": 1.675,
+        "value": 0.3073
+      },
+      "measured": [
+        {
+          "text_sha256": "7b322b260fb26ddee26916d3b8c5a9b2e102f8446abe52ee1fc2ea18f2f6faee",
+          "mmq": {
+            "q4k_mmq": 568.0,
+            "q4k_mmq_fused": 128.0,
+            "q4k_mmq_down": 64.0,
+            "q6k_mmq_down": 56.0,
+            "prefix_hits": 0.0
+          },
+          "prefill_ms": {
+            "other": 18.8767,
+            "query Q4_K Q8": 10.90082,
+            "key TF32x3": 11.6191,
+            "value TF32x3": 65.59589,
+            "attention F32 tiled": 95.27389,
+            "output Q4_K Q8": 11.51587,
+            "gate/up/SiLU fused": 201.77011,
+            "down TF32x3": 46.6284,
+            "down Q6_K MMQ": 70.35694,
+            "down Q4_K MMQ": 75.67634,
+            "query Q4_K MMQ": 35.13455,
+            "key Q4_K MMQ": 12.2218,
+            "output Q4_K MMQ": 34.88165,
+            "GPU sum": 690.45206,
+            "GPU span": 736.46916,
+            "kernel launches": 1912
+          },
+          "decode_ms_p50": {
+            "other": 0.6268,
+            "GPU sum": 11.2791,
+            "query": 0.6349,
+            "GEMV": 9.4606,
+            "key": 0.2309,
+            "value": 0.3075,
+            "attention": 1.1646,
+            "output": 0.6395,
+            "gate": 1.6475,
+            "up": 1.6753,
+            "down": 3.1642,
+            "head": 0.7917
+          }
+        },
+        {
+          "text_sha256": "7b322b260fb26ddee26916d3b8c5a9b2e102f8446abe52ee1fc2ea18f2f6faee",
+          "mmq": {
+            "q4k_mmq": 568.0,
+            "q4k_mmq_fused": 128.0,
+            "q4k_mmq_down": 64.0,
+            "q6k_mmq_down": 56.0,
+            "prefix_hits": 0.0
+          },
+          "prefill_ms": {
+            "other": 18.44803,
+            "query Q4_K Q8": 12.09101,
+            "key TF32x3": 11.63939,
+            "value TF32x3": 67.20085,
+            "attention F32 tiled": 94.19726,
+            "output Q4_K Q8": 11.48931,
+            "gate/up/SiLU fused": 201.80198,
+            "down TF32x3": 49.03699,
+            "down Q6_K MMQ": 71.34774,
+            "down Q4_K MMQ": 74.05061,
+            "query Q4_K MMQ": 34.19396,
+            "key Q4_K MMQ": 12.89637,
+            "output Q4_K MMQ": 33.93002,
+            "GPU sum": 692.32353,
+            "GPU span": 708.82782,
+            "kernel launches": 1912
+          },
+          "decode_ms_p50": {
+            "other": 0.626,
+            "GPU sum": 11.2332,
+            "query": 0.6365,
+            "GEMV": 9.4371,
+            "key": 0.2305,
+            "value": 0.3069,
+            "attention": 1.1619,
+            "output": 0.6399,
+            "gate": 1.6429,
+            "up": 1.6731,
+            "down": 3.1527,
+            "head": 0.7917
+          }
+        }
+      ]
+    },
+    "optimized_8b": {
+      "dll_sha256": "6d7bad660c2a721fb9377bbbb98ea84e48ff59eb8b59e416abdd50cae400b7b1",
+      "prefill_ms": {
+        "GPU span": 563.3847,
+        "GPU sum": 557.0039,
+        "attention F32 tiled": 72.7254,
+        "down Q4_K MMQ": 62.4031,
+        "down Q6_K MMQ": 63.0863,
+        "down TF32x3": 27.1156,
+        "gate/up/SiLU fused": 172.2457,
+        "kernel launches": 1912.0,
+        "key Q4_K MMQ": 11.8663,
+        "key TF32x3": 7.7206,
+        "other": 17.2896,
+        "output Q4_K MMQ": 29.5647,
+        "output Q4_K Q8": 11.2687,
+        "query Q4_K MMQ": 30.0678,
+        "query Q4_K Q8": 11.2748,
+        "value TF32x3": 40.3754
+      },
+      "kernel_ms": {
+        "llama_fixed_matvec": 0.6861,
+        "llama_q4k_mmq_fp32": 133.9018,
+        "llama_q4k_mmq_gate_up_silu": 172.2457,
+        "llama_q6k_mmq_fp32": 63.0863,
+        "llama_tiled_prefill_attention_f32": 72.7254,
+        "pack_q4k_probe_input": 9.2267,
+        "pack_q6k_probe_input": 1.7601,
+        "q4k_q8_shared_probe_gemm": 22.5435,
+        "quant_prefill_tf32x3": 75.2116,
+        "reduce_q4k_down_partials": 0.4766,
+        "reduce_q6k_probe_splits": 0.4123,
+        "resident_add": 0.0369,
+        "resident_argmax": 0.0049,
+        "resident_norm": 3.6452,
+        "resident_rope_kv": 1.0409
+      },
+      "per_decode_token_ms": {
+        "GEMV": 8.4279,
+        "GPU sum": 10.2397,
+        "attention": 1.1701,
+        "down": 2.5469,
+        "gate": 1.6126,
+        "head": 0.6419,
+        "key": 0.2102,
+        "other": 0.6277,
+        "output": 0.5925,
+        "query": 0.5896,
+        "up": 1.6409,
+        "value": 0.2324
+      },
+      "measured": [
+        {
+          "text_sha256": "7b322b260fb26ddee26916d3b8c5a9b2e102f8446abe52ee1fc2ea18f2f6faee",
+          "mmq": {
+            "q4k_mmq": 568.0,
+            "q4k_mmq_fused": 128.0,
+            "q4k_mmq_down": 64.0,
+            "q6k_mmq_down": 56.0,
+            "prefix_hits": 0.0
+          },
+          "prefill_ms": {
+            "other": 17.01888,
+            "query Q4_K Q8": 11.23835,
+            "key TF32x3": 7.5051,
+            "value TF32x3": 40.74342,
+            "attention F32 tiled": 72.49681,
+            "output Q4_K Q8": 11.29102,
+            "gate/up/SiLU fused": 169.38584,
+            "down TF32x3": 26.96374,
+            "down Q6_K MMQ": 63.57344,
+            "down Q4_K MMQ": 62.70047,
+            "query Q4_K MMQ": 30.36748,
+            "key Q4_K MMQ": 11.82086,
+            "output Q4_K MMQ": 29.95294,
+            "GPU sum": 555.05834,
+            "GPU span": 562.34098,
+            "kernel launches": 1912
+          },
+          "decode_ms_p50": {
+            "other": 0.6282,
+            "GPU sum": 10.2445,
+            "query": 0.5904,
+            "GEMV": 8.4295,
+            "key": 0.2102,
+            "value": 0.2325,
+            "attention": 1.1714,
+            "output": 0.5923,
+            "gate": 1.6133,
+            "up": 1.642,
+            "down": 2.5443,
+            "head": 0.6418
+          }
+        },
+        {
+          "text_sha256": "7b322b260fb26ddee26916d3b8c5a9b2e102f8446abe52ee1fc2ea18f2f6faee",
+          "mmq": {
+            "q4k_mmq": 568.0,
+            "q4k_mmq_fused": 128.0,
+            "q4k_mmq_down": 64.0,
+            "q6k_mmq_down": 56.0,
+            "prefix_hits": 0.0
+          },
+          "prefill_ms": {
+            "other": 17.56038,
+            "query Q4_K Q8": 11.31128,
+            "key TF32x3": 7.93608,
+            "value TF32x3": 40.00734,
+            "attention F32 tiled": 72.95408,
+            "output Q4_K Q8": 11.24642,
+            "gate/up/SiLU fused": 175.1055,
+            "down TF32x3": 27.26745,
+            "down Q6_K MMQ": 62.59909,
+            "down Q4_K MMQ": 62.1057,
+            "query Q4_K MMQ": 29.76814,
+            "key Q4_K MMQ": 11.91171,
+            "output Q4_K MMQ": 29.17639,
+            "GPU sum": 558.94956,
+            "GPU span": 564.42838,
+            "kernel launches": 1912
+          },
+          "decode_ms_p50": {
+            "other": 0.6272,
+            "GPU sum": 10.2271,
+            "query": 0.5891,
+            "GEMV": 8.4262,
+            "key": 0.2102,
+            "value": 0.2322,
+            "attention": 1.1676,
+            "output": 0.5929,
+            "gate": 1.6123,
+            "up": 1.6405,
+            "down": 2.5524,
+            "head": 0.642
+          }
+        }
+      ]
+    }
+  }
+}
