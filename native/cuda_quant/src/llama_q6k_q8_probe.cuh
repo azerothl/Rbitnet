@@ -8,7 +8,7 @@ struct Q6Q8ActivationGroup {
 __global__ void pack_q6k_probe_input(const float *input, Q6Q8ActivationGroup *quantized,
                                     unsigned groups) {
     const unsigned group = blockIdx.x * (blockDim.x / 16) + threadIdx.x / 16;
-    if (group < groups) pack_probe_group<16, 2>(input, quantized, groups, group, threadIdx.x % 16);
+    if (group < groups) pack_probe_group<16, 2>(input, quantized, groups, group, threadIdx.x % 16, group);
 }
 
 __device__ __forceinline__ uint32_t load_q6k_probe_word(const uint8_t *p) {
@@ -137,53 +137,69 @@ __global__ void q6k_q8_shared_probe_gemm(const uint8_t *weights, size_t row_byte
 #endif
 }
 
+// One lane owns four consecutive weights in a row. A 128-element half
+// shares its low nibbles and high bits between two consecutive MMQ tiles.
+struct Q6KMMQHalf {
+    uint32_t low[4], high[2], scales[2];
+    float d;
+};
+
+__device__ __forceinline__ Q6KMMQHalf q6k_mmq_half(
+    const uint8_t *block, unsigned half, unsigned lane) {
+    Q6KMMQHalf w;
+    w.d = fp16_bits_to_f32(*reinterpret_cast<const uint16_t *>(block + 208));
+    #pragma unroll
+    for (unsigned k = 0; k < 4; ++k)
+        w.low[k] = load_q6k_probe_word(block + half * 64 + k * 16 + lane * 4);
+    #pragma unroll
+    for (unsigned k = 0; k < 2; ++k) {
+        w.high[k] = load_q6k_probe_word(block + 128 + half * 32 + k * 16 + lane * 4);
+        w.scales[k] = load_q6k_probe_word(block + 192 + half * 8 + k * 4);
+    }
+    return w;
+}
+
+__device__ __forceinline__ uint32_t q6k_mmq_codes(const Q6KMMQHalf &w, unsigned u, unsigned k) {
+    const auto low = (w.low[k] >> (u * 4)) & 0x0f0f0f0fu;
+    const auto high = (w.high[k % 2] >> (u * 4 + (k / 2) * 2)) & 0x03030303u;
+    // Each byte is in [0,63]. Adding 96 cannot carry between bytes.
+    return ((low | (high << 4)) + 0x60606060u) ^ 0x80808080u;
+}
+
 template<unsigned tile>
 __global__ void llama_q6k_mmq_fp32(const uint8_t *weights, size_t row_bytes,
     const Q6Q8ActivationGroup *activation, unsigned groups, unsigned rows, unsigned tokens,
     float *output) {
 #if __CUDA_ARCH__ >= 800
     constexpr unsigned rows_per_tile = 64, groups_per_tile = 4, passes = 2, groups_per_block = 16;
-    __shared__ uint32_t staged_weights[groups_per_tile][rows_per_tile][4];
-    __shared__ float staged_scales[groups_per_tile][rows_per_tile];
     __shared__ __align__(16) Q6Q8ActivationGroup staged_activations[groups_per_tile * passes * tile];
 
     const unsigned row_base = blockIdx.x * rows_per_tile, token_base = blockIdx.y * tile;
     const unsigned lane = threadIdx.x % 32, warp = threadIdx.x / 32, sub_lane = lane % 4;
     const unsigned row0 = warp * 16 + lane / 4, row1 = row0 + 8;
-    const unsigned weight_row = threadIdx.x % rows_per_tile;
-    const unsigned word_pair = 2 * (threadIdx.x / rows_per_tile);
-    const auto *weight_row_data = weights + size_t(row_base + weight_row) * row_bytes;
+    const auto *w0 = weights + size_t(row_base + row0) * row_bytes;
+    const auto *w1 = weights + size_t(row_base + row1) * row_bytes;
     const unsigned blocks = groups / groups_per_block;
     const unsigned first = blocks * blockIdx.z / q6k_probe_split_count;
     const unsigned end = blocks * (blockIdx.z + 1) / q6k_probe_split_count;
     output += size_t(blockIdx.z) * tokens * rows;
     float total[tile / 8][4] = {};
 
-    for (unsigned block = first; block < end; ++block) {
-        const auto *weight = weight_row_data + size_t(block) * 210;
-        const float d = fp16_bits_to_f32(*reinterpret_cast<const uint16_t *>(weight + 208));
-        for (unsigned group = 0; group < groups_per_block; group += groups_per_tile) {
+    for (unsigned index = first * 2; index < end * 2; ++index) {
+        const auto a = q6k_mmq_half(w0 + size_t(index / 2) * 210, index % 2, sub_lane);
+        const auto b = q6k_mmq_half(w1 + size_t(index / 2) * 210, index % 2, sub_lane);
+        #pragma unroll
+        for (unsigned u = 0; u < 2; ++u) {
             stage_mmq_activations<passes, groups_per_tile, tile>(
-                staged_activations, activation, block * groups_per_block + group, token_base, groups, tokens);
-            #pragma unroll
-            for (unsigned k = 0; k < groups_per_tile; ++k) {
-                const unsigned g = group + k, half = g / 8, quarter = (g % 8) / 2;
-                const unsigned offset = (g % 2) * 16 + word_pair * 4;
-                const unsigned low = half * 64 + (quarter % 2) * 32 + offset;
-                const unsigned high = 128 + half * 32 + offset;
-                #pragma unroll
-                for (unsigned word = 0; word < 2; ++word)
-                    staged_weights[k][weight_row][word_pair + word] = unpack_q6k_probe_word(
-                        weight, low + word * 4, high + word * 4, quarter / 2 * 4, quarter * 2);
-                if (word_pair == 0) staged_scales[k][weight_row] = d * float(int8_t(weight[192 + g]));
-            }
+                staged_activations, activation, index * 8 + u * 4, token_base, groups, tokens);
             __pipeline_wait_prior(0);
             __syncthreads();
             #pragma unroll
             for (unsigned k = 0; k < groups_per_tile; ++k) {
-                const uint32_t a0 = staged_weights[k][row0][sub_lane];
-                const uint32_t a1 = staged_weights[k][row1][sub_lane];
-                const float s0 = staged_scales[k][row0], s1 = staged_scales[k][row1];
+                const uint32_t a0 = q6k_mmq_codes(a, u, k);
+                const uint32_t a1 = q6k_mmq_codes(b, u, k);
+                const float s0 = a.d * float(int8_t(a.scales[u] >> (8 * k)));
+                const float s1 = b.d * float(int8_t(b.scales[u] >> (8 * k)));
                 #pragma unroll
                 for (unsigned t = 0; t < tile / 8; ++t) {
                     #pragma unroll
@@ -279,7 +295,10 @@ struct Q6KQ8Probe {
         const bool full_down = down && LlamaBlock::full_quantized_block(tokens) && m.rows % 64 == 0;
         const unsigned mmq_tile = full_down ? down_mmq_tile : 0;
         auto pack = [&] {
-            pack_q6k_probe_input<<<(input_groups + 7) / 8, 128, 0, stream>>>(input, scratch, input_groups);
+            if (mmq_tile && use_split(down, tokens))
+                launch_pack_mmq<16, 2>(input, scratch, m.cols, tokens, stream);
+            else
+                pack_q6k_probe_input<<<(input_groups + 7) / 8, 128, 0, stream>>>(input, scratch, input_groups);
         };
         auto project = [&] {
             pack();

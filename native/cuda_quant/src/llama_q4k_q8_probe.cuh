@@ -10,7 +10,7 @@ static constexpr unsigned q4k_probe_token_tiles = 2;
 
 template<unsigned width, unsigned passes, typename Activation>
 __device__ void pack_probe_group(const float *input, Activation *quantized,
-                                 unsigned groups, unsigned group, unsigned lane) {
+                                 unsigned groups, unsigned group, unsigned lane, unsigned dst_group) {
     const unsigned active = __activemask();
     float value = input[size_t(group) * width + lane];
     for (unsigned pass = 0; pass < passes; ++pass) {
@@ -24,7 +24,7 @@ __device__ void pack_probe_group(const float *input, Activation *quantized,
         #pragma unroll
         for (unsigned j = 1; j < 4; ++j)
             word |= __shfl_sync(active, byte, (lane & ~3u) + j, width) << (j * 8);
-        auto &out = quantized[size_t(pass) * groups + group];
+        auto &out = quantized[size_t(pass) * groups + dst_group];
         if constexpr (width == 32) {
             int sum = q;
             for (int stride = 16; stride; stride /= 2)
@@ -41,29 +41,46 @@ template<unsigned passes>
 __global__ void pack_q4k_probe_input(const float *input, Q8ActivationGroup *quantized,
                                     unsigned groups) {
     const unsigned group = blockIdx.x * (blockDim.x / 32) + threadIdx.x / 32;
-    if (group < groups) pack_probe_group<32, passes>(input, quantized, groups, group, threadIdx.x % 32);
+    if (group < groups) pack_probe_group<32, passes>(input, quantized, groups, group, threadIdx.x % 32, group);
 }
 
-// Only full MMQ tiles use this layout. A pair of Q4_K groups or four Q6_K
-// groups occupy 80 bytes per token. Keep them together so the warp can copy
-// five aligned vectors and read four consecutive words without bank conflicts.
+// MMQ scans 64 columns at a time. Pack the two Q4_K or four Q6_K
+// activation groups for adjacent tokens contiguously in the existing buffer.
+template<unsigned width, unsigned passes, typename Activation>
+__global__ void pack_mmq_input(const float *input, Activation *activation, unsigned groups, unsigned tokens) {
+    constexpr unsigned count = 64 / width;
+    const unsigned group = blockIdx.x * (128 / width) + threadIdx.x / width;
+    const unsigned token = blockIdx.y;
+    const unsigned dst = (group / count * tokens + token) * count + group % count;
+    pack_probe_group<width, passes>(input, activation, groups * tokens,
+                                   token * groups + group, threadIdx.x % width, dst);
+}
+
+// Every eligible K-quant row contains whole 256-column superblocks.
+// One CTA packs 128 columns of one token, with no division by the row size.
+template<unsigned width, unsigned passes, typename Activation>
+static void launch_pack_mmq(const float *input, Activation *activation, unsigned cols,
+                            unsigned tokens, cudaStream_t stream) {
+    static_assert(width == 16 || width == 32);
+    pack_mmq_input<width, passes><<<dim3(cols / 128, tokens), 128, 0, stream>>>(
+        input, activation, cols / width, tokens);
+}
+
 template<unsigned passes, unsigned groups_per_tile, unsigned tile, typename Activation>
 __device__ __forceinline__ void stage_mmq_activations(
     Activation *staged, const Activation *activation, unsigned group_base,
     unsigned token_base, unsigned groups, unsigned tokens) {
 #if __CUDA_ARCH__ >= 800
-    constexpr unsigned vectors = sizeof(Activation) * groups_per_tile / 16;
+    constexpr unsigned vectors = sizeof(Activation) * groups_per_tile * tile / 16;
     static_assert(sizeof(Activation) * groups_per_tile == 80);
-    // MMQ requires 256-column weight blocks, so every token and group_base
-    // starts on a multiple of 16 bytes. All three callers launch 128 threads.
+    // A tile starts on an 80-byte boundary in both buffers. Copy each
+    // pass as a contiguous sequence of aligned vectors.
+    const auto *src = activation + size_t(group_base) * tokens + token_base * groups_per_tile;
     #pragma unroll
-    for (unsigned piece = threadIdx.x; piece < passes * tile * vectors; piece += 128) {
-        const unsigned pt = piece / vectors;
-        const unsigned token = token_base + pt % tile;
-        const size_t offset = (size_t(pt / tile) * tokens + token) * groups + group_base;
-        const auto *src = reinterpret_cast<const uint8_t *>(activation + offset);
-        __pipeline_memcpy_async(reinterpret_cast<uint8_t *>(staged) + 16 * piece,
-                                src + 16 * (piece % vectors), 16);
+    for (unsigned piece = threadIdx.x; piece < passes * vectors; piece += 128) {
+        const unsigned pass = piece / vectors;
+        const auto *base = reinterpret_cast<const uint4 *>(src + size_t(pass) * tokens * groups);
+        __pipeline_memcpy_async(reinterpret_cast<uint4 *>(staged) + piece, base + piece % vectors, 16);
     }
     __pipeline_commit();
 #endif
@@ -448,8 +465,11 @@ struct Q4KQ8DownProbe {
         const unsigned activation_groups = groups * tokens;
         const unsigned values = m.rows * tokens;
         auto pack = [&] {
-            pack_q4k_probe_input<activation_passes><<<(activation_groups + 3) / 4, 128, 0, stream>>>(
-                input, activations, activation_groups);
+            if (tile)
+                launch_pack_mmq<32, activation_passes>(input, activations, m.cols, tokens, stream);
+            else
+                pack_q4k_probe_input<activation_passes><<<(activation_groups + 3) / 4, 128, 0, stream>>>(
+                    input, activations, activation_groups);
         };
         auto project = [&] {
             pack();
