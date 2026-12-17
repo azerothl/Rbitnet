@@ -1,0 +1,30 @@
+{
+  "positions_per_model": 108,
+  "lengths": [63, 64, 128, 256, 257, 1024],
+  "dll_sha256": {
+    "control": "3980211776fe92f7355a3d05a01012bb3e0a9baa4496cdef13063623c3cadce0",
+    "final": "474efdd378bdd29505a3d6ee39b3d2ea33f4125b13e0e3970886ebb9714dd556"
+  },
+  "models": {
+    "8b": {
+      "control": {
+        "logits_sha256": "7a65b47e8cc841831fec5b6aad5b6cc17ebbb63a3a475596ea372d113317f914",
+        "log": ["NATIVE_MMQ_LOGITS mode=mask:ffffffc0 mask=ffffffc0 reference=tf32x3 positions=108 max_scaled_abs=2.62988464e-3 max_kl=7.85461818e-9 max_nll_delta=2.19673575e-5 argmax_changes=0 within_tolerance=true", "NATIVE_MMQ_LOGITS mode=mask:ffffffc0 mask=ffffffc0 reference=fused-mmq-incumbent-scope positions=108 max_scaled_abs=2.96918055e-3 max_kl=7.06173809e-9 max_nll_delta=1.49899082e-5 argmax_changes=0 within_tolerance=true"]
+      },
+      "final": {
+        "logits_sha256": "7a65b47e8cc841831fec5b6aad5b6cc17ebbb63a3a475596ea372d113317f914",
+        "log": ["NATIVE_MMQ_LOGITS mode=mask:ffffffc0 mask=ffffffc0 reference=tf32x3 positions=108 max_scaled_abs=2.62988464e-3 max_kl=7.85461818e-9 max_nll_delta=2.19673575e-5 argmax_changes=0 within_tolerance=true", "NATIVE_MMQ_LOGITS mode=mask:ffffffc0 mask=ffffffc0 reference=fused-mmq-incumbent-scope positions=108 max_scaled_abs=2.96918055e-3 max_kl=7.06173809e-9 max_nll_delta=1.49899082e-5 argmax_changes=0 within_tolerance=true"]
+      }
+    },
+    "1b": {
+      "control": {
+        "logits_sha256": "a77ac65be193b4d5b8c6ff7a4510d361633a43fb9333a5a19739d6e674b5cb84",
+        "log": ["NATIVE_MMQ_LOGITS_1B mask=ffff positions=108 max_scaled_abs=5.92056808e-4 max_kl=2.67993109e-9 max_nll_delta=1.04689591e-4 argmax_changes=0 within_tolerance=true"]
+      },
+      "final": {
+        "logits_sha256": "a77ac65be193b4d5b8c6ff7a4510d361633a43fb9333a5a19739d6e674b5cb84",
+        "log": ["NATIVE_MMQ_LOGITS_1B mask=ffff positions=108 max_scaled_abs=5.92056808e-4 max_kl=2.67993109e-9 max_nll_delta=1.04689591e-4 argmax_changes=0 within_tolerance=true"]
+      }
+    }
+  }
+}
