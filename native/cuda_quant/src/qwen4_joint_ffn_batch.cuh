@@ -248,9 +248,13 @@ bool enqueue_qwen4_joint_batch(const RbitnetQwen4FfnDescriptor &descriptor,
         const auto *v = std::getenv("RBITNET_QWEN4_CUDA_MMQ_TILE");
         return v && !std::strcmp(v, "16");
     }();
-    // The wider schedule applies only to the paired DP4A projection.
-    const bool large = request_large && tokens >= 256 && use_q8 && !expert_mma
+    static const bool request_shared = [] {
+        const auto *v = std::getenv("RBITNET_QWEN4_CUDA_MMQ_SHARED");
+        return v && !std::strcmp(v, "1");
+    }();
+    const bool large = (request_large || request_shared) && tokens >= 256 && use_q8 && !expert_mma
         && qwen4_q8_mode() == Qwen4Q8Mode::Both;
+    const bool shared_mmq = large && request_shared;
     unsigned *tile_count = nullptr;
     Qwen4ExpertTile *tiles = nullptr;
     if (grouped.tile) {
@@ -308,9 +312,9 @@ bool enqueue_qwen4_joint_batch(const RbitnetQwen4FfnDescriptor &descriptor,
     }
 #undef RBITNET_QWEN4_BATCH_GATE_UP
 
-    // Rebuild in place after gate/up. Down reads the original eight-column
-    // schedule to keep register use low for the short 512-weight rows.
-    if (large)
+    // Shared down consumes the compact gate/up schedule directly. Only
+    // the original down kernel requires rebuilding eight-column tiles.
+    if (large && !shared_mmq)
         qwen4_grouped_schedule<<<1, joint_threads, 0, stream>>>(
             workspace, tokens, c.experts, grouped.tile, tile_count, tiles);
     const dim3 down_grid(c.width, tokens);
@@ -330,6 +334,10 @@ bool enqueue_qwen4_joint_batch(const RbitnetQwen4FfnDescriptor &descriptor,
         if (down_q8 && expert_mma) { \
             qwen4_expert_mma<id, false><<<1024, 128, 0, stream>>>( \
                 descriptor.codebooks, routed_down, nullptr, q8, workspace, tile_count, wide); \
+        } else if (shared_mmq) { \
+            qwen4_mmq_shared_down<id><<<2048, dim3(32, 2), 0, stream>>>( \
+                descriptor.codebooks, routed_down, q8, workspace, tile_count, \
+                reinterpret_cast<const Qwen4MmqTile *>(tiles)); \
         } else if (down_q8) { \
             qwen4_mmq<id, false><<<1024, 128, 0, stream>>>( \
                 descriptor.codebooks, routed_down, nullptr, q8, workspace, tile_count, wide); \

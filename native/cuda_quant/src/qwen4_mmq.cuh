@@ -148,6 +148,82 @@ __device__ __forceinline__ void qwen4_q8_row(const RbitnetIqCodebooks &tables,
         ws.activation(token)[4096 + slot * 2048 + row] = ws.probabilities(token)[slot] * value;
 }
 
+// SoA keeps each lane's signed IQ words and scale in separate banks.
+struct Qwen4DecodedIQ {
+    int lo[32], hi[32];
+    float scale[32];
+};
+
+template<unsigned Type>
+__device__ __forceinline__ void qwen4_stage_iq(Qwen4DecodedIQ &dst,
+    const RbitnetIqCodebooks &tables, const uint8_t *weights, unsigned lane) {
+    const auto w = iq_coefficients<Type, true>(tables, weights, lane / 4, lane % 4);
+    dst.lo[lane] = qwen4_signed_grid(unsigned(w.grid), w.signs);
+    dst.hi[lane] = qwen4_signed_grid(unsigned(w.grid >> 32), w.signs >> 4);
+    dst.scale[lane] = w.scale;
+}
+
+// Two output rows x two groups of eight assignments. Each warp decodes
+// one row. Both warps consume both rows, reusing each Q8 load twice.
+template<unsigned Type>
+__global__ void __launch_bounds__(64, 6) qwen4_mmq_shared_down(
+    const RbitnetIqCodebooks *tables, const uint8_t *weights,
+    const Qwen4Q8Block *packed, JointBatchWorkspace ws, const unsigned *count,
+    const Qwen4MmqTile *tiles) {
+    constexpr unsigned rows = 2048;
+    constexpr unsigned blocks = 2;
+    constexpr unsigned bytes = blocks * iq_block_bytes(Type);
+    __shared__ Qwen4DecodedIQ decoded[2][blocks];
+    const unsigned warp = threadIdx.y, lane = threadIdx.x;
+    for (unsigned work = blockIdx.x; work < *count * (rows / 2); work += gridDim.x) {
+        const auto &tile = tiles[work / (rows / 2)];
+        const unsigned base = (work % (rows / 2)) * 2;
+        const unsigned row = base + warp;
+        const size_t off = (size_t(tile.expert) * rows + row) * bytes;
+        if (tile.count <= 8) {
+            if (tile.count <= 2)
+                qwen4_q8_row<Type, false, 2>(*tables, weights + off, nullptr, packed, tile, row, ws);
+            else if (tile.count <= 4)
+                qwen4_q8_row<Type, false, 4>(*tables, weights + off, nullptr, packed, tile, row, ws);
+            else
+                qwen4_q8_row<Type, false, 8>(*tables, weights + off, nullptr, packed, tile, row, ws);
+            continue;
+        }
+        #pragma unroll 2
+        for (unsigned b = 0; b < blocks; ++b) {
+            const size_t pos = off + b * iq_block_bytes(Type);
+            qwen4_stage_iq<Type>(decoded[warp][b], *tables, weights + pos, lane);
+        }
+        __syncthreads();
+        float sums[2][8]{};
+        #pragma unroll 2
+        for (unsigned b = 0; b < blocks; ++b) {
+            #pragma unroll
+            for (unsigned j = 0; j < 8; ++j) {
+                const unsigned col = tile.assignments[warp * 8 + j];
+                const auto &x = reinterpret_cast<const Qwen4Q8Tile *>(packed)[col * blocks + b];
+                const int2 q = x.words[lane];
+                const float scale = x.scales[lane / 4];
+                #pragma unroll
+                for (unsigned r = 0; r < 2; ++r) {
+                    const auto &w = decoded[r][b];
+                    const int dot = __dp4a(w.hi[lane], q.y, __dp4a(w.lo[lane], q.x, 0));
+                    sums[r][j] = fmaf(float(dot), w.scale[lane] * scale, sums[r][j]);
+                }
+            }
+        }
+        __syncthreads(); // Both consumers finished before reusing decoded.
+        const unsigned i = warp * 8 + lane / 4;
+        const unsigned id = tile.assignments[i], token = id / 8, slot = id % 8;
+        #pragma unroll
+        for (unsigned r = 0; r < 2; ++r) {
+            const float g = qwen4_tile_sum<8>(sums[r]);
+            if (lane % 4 == 0 && i < tile.count)
+                ws.activation(token)[4096 + slot * 2048 + base + r] = ws.probabilities(token)[slot] * g;
+        }
+    }
+}
+
 // The paired 16-column gate/up holds 32 accumulators per lane.
 template<unsigned Type, bool Gate, unsigned Capacity = 8, typename Tile>
 __global__ void __launch_bounds__(128, (Capacity == 16 ? 3 : 5)) qwen4_mmq(const RbitnetIqCodebooks *tables, const uint8_t *weights,
