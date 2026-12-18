@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.2] - 2026-12-18
+
+### Changed
+
+- Qwen4 hybrid CUDA inference batches resident prompt processing and reuses expert weights. Compact prompt uploads, vectorized DeltaNet reads and fused routing, hyperconnection and shared expert operations reduce overhead.
+
+### Added
+
+- Optional Qwen4 INT8 Tensor Core projections, pipelined IQ2/IQ3 expert tiles, specialized attention and CUDA Graphs. See the [Windows CUDA profile](docs/WINDOWS_CUDA.md#qwen4-35b-a3b) and [measurements](docs/benchmarks/2026-12-18-qwen4-prepack-vector/README.md).
+
 ## [0.3.1] - 2026-12-18
 
 ### Added

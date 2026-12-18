@@ -52,3 +52,34 @@ Rbitnet is distributed under the MIT license in `LICENSE`. The bundled
 NVIDIA runtime libraries are for use with Rbitnet and are subject to
 `cuda/NVIDIA-CUDA-LICENSE.txt`. See the [CUDA 13.3 release notes](https://docs.nvidia.com/cuda/archive/13.3.0/cuda-toolkit-release-notes/index.html)
 and the [NVIDIA CUDA license](https://docs.nvidia.com/cuda/eula/index.html).
+
+## Qwen4 35B A3B
+
+For v0.3.2, open PowerShell in the extracted CUDA archive and set
+`RBITNET_MODEL` to the first GGUF shard and `RBITNET_TOKENIZER` to tokenizer.json.
+The following optional profile was tested on a 16 GB RTX 4080 SUPER with
+UD-IQ2_XXS. Quantizing activations can change generated text. Start a fresh
+PowerShell session for the default settings.
+
+```powershell
+$env:RBITNET_BACKEND = 'hybrid'
+$env:RBITNET_MAX_SEQ = '2048'
+$env:RBITNET_MAX_CONCURRENT = '1'
+$env:RBITNET_QWEN4_CUDA_CHUNK_TOKENS = '512'
+$env:RBITNET_QWEN4_CUDA_MMQ = '1'
+$env:RBITNET_QWEN4_CUDA_MMQ_TILE = '16'
+$env:RBITNET_QWEN4_CUDA_MMQ_SHARED = '0'
+$env:RBITNET_QWEN4_CUDA_DENSE_MMA = '1'
+$env:RBITNET_QWEN4_CUDA_EXPERT_MMA = '1'
+$env:RBITNET_QWEN4_CUDA_MMA_TILE = '32'
+$env:RBITNET_QWEN4_CUDA_IQ_PIPELINE = '1'
+$env:RBITNET_QWEN4_CUDA_IQ_PREPACK = '0'
+$env:RBITNET_QWEN4_CUDA_GRAPHS = '1'
+$env:RBITNET_QWEN4_CUDA_PREFILL_GRAPHS = '0'
+.\rbitnet-server.exe
+```
+
+This enables graph replay for generation. The measured configuration leaves
+prefill graphs and additional load-time IQ storage disabled. Reduce the chunk
+size to 256 or 128 if GPU memory is tight. See the
+[benchmark report](benchmarks/2026-12-18-qwen4-prepack-vector/README.md).
