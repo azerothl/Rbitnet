@@ -27,11 +27,19 @@ __global__ void qwen4_hyper_q8(const uint8_t *weights, size_t stride,
     if (!lane) output[row] = sum;
 }
 
-template<unsigned Width = 0>
+// Each group stores eight tokens in the lane order of m16n8k32.
+struct Qwen4HyperQ8 {
+    unsigned words[2][32];
+    float scale[8];
+};
+
+template<unsigned Width = 0, bool Pack = false>
 __global__ void qwen4_hyper_normalize(const float *input, float *values, const float *weights, unsigned runtime_width,
-    unsigned streams, float epsilon) {
+    unsigned streams, float epsilon, Qwen4HyperQ8 *packed = nullptr, unsigned valid = 0) {
     const unsigned width = Width ? Width : runtime_width;
-    auto offset = size_t(blockIdx.x) * width;
+    // Pad the MMA tile by duplicating the last token in packed storage only.
+    const unsigned source = Pack ? min(blockIdx.x / 4, valid - 1) * 4 + blockIdx.x % 4 : blockIdx.x;
+    const auto offset = size_t(source) * width;
     auto norm_offset = size_t(blockIdx.x % streams) * width;
     auto lane = threadIdx.x % 32, warp = threadIdx.x / 32;
     __shared__ double sums[hyper_threads / 32];
@@ -46,8 +54,67 @@ __global__ void qwen4_hyper_normalize(const float *input, float *values, const f
     __syncthreads();
     float squares = float(sums[0] + sums[1] + sums[2] + sums[3]);
     float scale = 1.0f / sqrtf(squares / width + epsilon);
-    for (unsigned i = threadIdx.x; i < width; i += hyper_threads)
-        values[offset + i] = __fmul_rn(__fmul_rn(input[offset + i], scale), weights[norm_offset + i]);
+    for (unsigned i = threadIdx.x; i < width; i += hyper_threads) {
+        float v = __fmul_rn(__fmul_rn(input[offset + i], scale), weights[norm_offset + i]);
+        if (source == blockIdx.x) values[offset + i] = v;
+        if constexpr (Pack) {
+            float peak = fabsf(v);
+            #pragma unroll
+            for (int step = 16; step; step /= 2)
+                peak = fmaxf(peak, __shfl_xor_sync(0xffffffff, peak, step));
+            const float d = peak / 127.f;
+            const int q = d > 0 ? max(-127, min(127, __float2int_rn(v / d))) : 0;
+            const unsigned token = blockIdx.x / 4;
+            auto &dst = packed[(token / 8) * 256 + (blockIdx.x % 4) * 64 + i / 32];
+            if (!lane) dst.scale[token % 8] = d;
+            reinterpret_cast<uint8_t *>(dst.words[lane / 16])[16 * (token % 8) + lane % 16] = uint8_t(q);
+        }
+    }
+}
+
+__global__ void qwen4_hyper_mma(const uint8_t *weights, size_t stride,
+    const Qwen4HyperQ8 *packed, float *activated, float *injection, unsigned valid) {
+#if __CUDA_ARCH__ >= 800
+    const unsigned lane = threadIdx.x, sub = lane % 4;
+    const unsigned row = blockIdx.x * 16 + lane / 4;
+    float sums[2][4]{};
+    #pragma unroll 4
+    for (unsigned g = 0; g < 256; ++g) {
+        const auto *a = weights + min(row, 259u) * stride + g * 34;
+        const auto *b = weights + min(row + 8, 259u) * stride + g * 34;
+        const auto *x = a + 2 + sub * 4, *y = b + 2 + sub * 4;
+        const float da = fp16_bits_to_f32(*reinterpret_cast<const uint16_t *>(a));
+        const float db = fp16_bits_to_f32(*reinterpret_cast<const uint16_t *>(b));
+        #pragma unroll
+        for (unsigned t = 0; t < 2; ++t) {
+            const auto &v = packed[(blockIdx.y * 2 + t) * 256 + g];
+            int dot[4];
+            asm("mma.sync.aligned.m16n8k32.row.col.s32.s8.s8.s32 "
+                "{%0,%1,%2,%3},{%4,%5,%6,%7},{%8,%9},{0,0,0,0};"
+                : "=r"(dot[0]), "=r"(dot[1]), "=r"(dot[2]), "=r"(dot[3])
+                : "r"(load_q6k_probe_word(x)), "r"(load_q6k_probe_word(y)),
+                  "r"(load_q6k_probe_word(x + 16)), "r"(load_q6k_probe_word(y + 16)),
+                  "r"(v.words[0][lane]), "r"(v.words[1][lane]));
+            #pragma unroll
+            for (unsigned j = 0; j < 4; ++j) {
+                const float d = v.scale[2 * sub + j % 2];
+                sums[t][j] = fmaf(d, __fmul_rn(j < 2 ? da : db, float(dot[j])), sums[t][j]);
+            }
+        }
+    }
+    #pragma unroll
+    for (unsigned t = 0; t < 2; ++t) {
+        #pragma unroll
+        for (unsigned j = 0; j < 4; ++j) {
+            const unsigned token = blockIdx.y * 16 + t * 8 + sub * 2 + j % 2;
+            if (token >= valid) continue;
+            const unsigned r = row + 8 * (j / 2);
+            const float v = sums[t][j] * 0.25f;
+            if (r < 256) activated[token * 256 + r] = v / (1.f + expf(-v));
+            else if (r < 260) injection[token * 4 + r - 256] = 2.f / (1.f + expf(-v));
+        }
+    }
+#endif
 }
 
 __global__ void qwen4_hyper_activate(const float *projected, unsigned rank, unsigned rows,
@@ -137,7 +204,23 @@ void enqueue_qwen4_hyper(const RbitnetLlamaMatrix matrices[2], const QuantKind k
     float *separate_injection = nullptr) {
     const unsigned rank = matrices[1].cols;
     const unsigned output_stride = width + (scatter && !separate_injection ? streams : 0);
-    if (tokens == 1 && width == 2048)
+    static const bool reuse = [] {
+        const char *v = std::getenv("RBITNET_QWEN4_CUDA_PROMPT_PROJECTION");
+        return !v || v[0] != '0' || v[1] != 0;
+    }();
+    const bool fused = tokens >= 128 && width == 2048 && streams == 4 && rank == 256
+        && scatter && separate_injection && matrices[0].rows == 260 && kinds[0] == QuantKind::Q8_0
+        && reuse && qwen4_dense_storage && qwen4_dense_mode() == Qwen4DenseMode::All;
+    if (fused) {
+        static_assert(sizeof(Qwen4HyperQ8) <= 8 * sizeof(Q8ActivationGroup));
+        const unsigned padded = qwen4_padded_tokens(tokens);
+        auto *packed = reinterpret_cast<Qwen4HyperQ8 *>(qwen4_dense_storage);
+        qwen4_hyper_normalize<2048, true><<<streams * padded, hyper_threads, 0, stream>>>(
+            input ? input : normalized, normalized, norm, width, streams, epsilon, packed, tokens);
+        qwen4_hyper_mma<<<dim3(17, padded / 16), 32, 0, stream>>>(
+            static_cast<const uint8_t *>(matrices[0].weights), matrices[0].row_bytes,
+            packed, activated, separate_injection, tokens);
+    } else if (tokens == 1 && width == 2048)
         qwen4_hyper_normalize<2048><<<streams, hyper_threads, 0, stream>>>(
             input ? input : normalized, normalized, norm, width, streams, epsilon);
     else
@@ -156,12 +239,14 @@ void enqueue_qwen4_hyper(const RbitnetLlamaMatrix matrices[2], const QuantKind k
             launch_qwen4_prompt_projection(kinds[index], static_cast<const uint8_t *>(matrix.weights),
                 matrix.row_bytes, input, matrix.cols, matrix.rows, tokens, output, stream);
     };
-    project(0, normalized, projected);
-    const unsigned down_rows = matrices[0].rows;
-    const dim3 activate_grid((down_rows + hyper_threads - 1) / hyper_threads, tokens);
-    qwen4_hyper_activate<<<activate_grid, hyper_threads, 0, stream>>>(
-        projected, rank, down_rows, streams, width, scatter, output_stride, activated, result,
-        separate_injection);
+    if (!fused) {
+        project(0, normalized, projected);
+        const unsigned down_rows = matrices[0].rows;
+        const dim3 activate_grid((down_rows + hyper_threads - 1) / hyper_threads, tokens);
+        qwen4_hyper_activate<<<activate_grid, hyper_threads, 0, stream>>>(
+            projected, rank, down_rows, streams, width, scatter, output_stride, activated, result,
+            separate_injection);
+    }
     project(1, activated, gate);
     const dim3 mix_grid((width + hyper_threads - 1) / hyper_threads, tokens);
     qwen4_hyper_mix_values<<<mix_grid, hyper_threads, 0, stream>>>(

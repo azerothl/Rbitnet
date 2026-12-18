@@ -36,24 +36,35 @@ __global__ void qwen4_batch_router(
         inputs + size_t(token) * width, workspace.scores(token));
 }
 
-__global__ void qwen4_router_four(const float *router, const float *shared_router,
+// Accumulate four router rows across eight tokens with the original
+// lane-to-column mapping and reduction tree.
+__global__ void qwen4_router_tile(const float *router, const float *shared_router,
     const float *bias, const float *inputs, JointBatchWorkspace ws, unsigned tokens) {
-    const unsigned row = blockIdx.x * 4 + threadIdx.x / 32;
+    const unsigned row = (blockIdx.x * 4 + threadIdx.x / 32) * 4;
     if (row > 256) return;
-    const auto *w = row == 256 ? shared_router : router + row * 2048;
-    const unsigned first = blockIdx.y * 4;
-    const float *x[4];
-    float score[4]{};
+    const unsigned first = blockIdx.y * 8, lane = threadIdx.x % 32;
+    float scores[4][8]{};
+    #pragma unroll 2
+    for (unsigned col = lane; col < 2048; col += 32) {
+        float w[4];
+        #pragma unroll
+        for (unsigned r = 0; r < 4; ++r)
+            w[r] = row == 256 ? shared_router[col] : router[(row + r) * 2048 + col];
+        #pragma unroll
+        for (unsigned t = 0; t < 8; ++t) {
+            float v = inputs[min(first + t, tokens - 1) * 2048 + col];
+            #pragma unroll
+            for (unsigned r = 0; r < 4; ++r)
+                scores[r][t] = fmaf(w[r], v, scores[r][t]);
+        }
+    }
+    const unsigned token = first + lane / 4;
     #pragma unroll
-    for (unsigned t = 0; t < 4; ++t)
-        x[t] = inputs + min(first + t, tokens - 1) * 2048;
-    quant_row_dots<QuantKind::F32, 4>(reinterpret_cast<const uint8_t *>(w), x, 2048, score);
-    if (threadIdx.x % 32) return;
-    #pragma unroll
-    for (unsigned t = 0; t < 4; ++t) {
-        if (first + t >= tokens) break;
-        ws.scores(first + t)[row] = row == 256 ? 1.f / (1.f + expf(-score[t]))
-            : (bias ? score[t] + bias[row] : score[t]);
+    for (unsigned r = 0; r < 4; ++r) {
+        float v = qwen4_tile_sum<8>(scores[r]);
+        if (lane % 4 || token >= tokens || row + r > 256) continue;
+        ws.scores(token)[row + r] = row == 256 ? 1.f / (1.f + expf(-v))
+            : (bias ? v + bias[row + r] : v);
     }
 }
 
@@ -143,6 +154,7 @@ __global__ void qwen4_shared_pair(const uint8_t *weights, const uint8_t *up,
         }
     }
     const unsigned id = first + lane / (32 / N);
+    [[maybe_unused]] __shared__ float partial[Gate ? 1 : N * 16];
     #pragma unroll
     for (unsigned pair = 0; pair < 2; ++pair) {
         const float x = qwen4_tile_sum<N>(sums[2 * pair]);
@@ -151,11 +163,24 @@ __global__ void qwen4_shared_pair(const uint8_t *weights, const uint8_t *up,
         if constexpr (Gate)
             ws.activation(id)[row + pair] = (x / (1.0f + expf(-x))) * y;
         else {
-            const float weight = ws.scores(id)[256];
-            const unsigned r = row + 2 * pair;
-            outputs[id * 2048 + r] = __fadd_rn(ws.routed(id)[r], __fmul_rn(weight, x));
-            outputs[id * 2048 + r + 1] = __fadd_rn(ws.routed(id)[r + 1], __fmul_rn(weight, y));
+            const unsigned idx = (id - first) * 16 + row % 16 + 2 * pair;
+            partial[idx] = x;
+            partial[idx + 1] = y;
         }
+    }
+    if constexpr (!Gate) {
+        static_assert(N == 8);
+        __syncthreads();
+        const unsigned token = first + threadIdx.x / 16;
+        if (token >= tokens) return;
+        const unsigned r = blockIdx.x * 16 + threadIdx.x % 16;
+        const float *contributions = ws.activation(token) + 4096 + r;
+        float sum = 0.f;
+        #pragma unroll
+        for (unsigned slot = 0; slot < 8; ++slot)
+            sum = __fadd_rn(sum, contributions[slot * 2048]);
+        outputs[token * 2048 + r] = __fadd_rn(sum,
+            __fmul_rn(ws.scores(token)[256], partial[threadIdx.x]));
     }
 }
 
@@ -252,7 +277,7 @@ bool enqueue_qwen4_joint_batch(const RbitnetQwen4FfnDescriptor &descriptor,
     };
     const dim3 router_grid((c.experts + joint_batch_slots) / joint_batch_slots, tokens);
     if (tokens >= 16 && c.width == 2048 && c.experts == 256)
-        qwen4_router_four<<<dim3(65, (tokens + 3) / 4), 128, 0, stream>>>(
+        qwen4_router_tile<<<dim3(17, (tokens + 7) / 8), 128, 0, stream>>>(
             static_cast<const float *>(m[0].weights), static_cast<const float *>(m[1].weights),
             descriptor.router_bias, inputs, workspace, tokens);
     else
@@ -431,13 +456,14 @@ bool enqueue_qwen4_joint_batch(const RbitnetQwen4FfnDescriptor &descriptor,
         default: return false;
     }
 #undef RBITNET_QWEN4_BATCH_DOWN
-    if (grouped.down) {
+    const bool fused_shared = q8 && c.shared_hidden == 512 && tokens >= 16;
+    if (grouped.down && !fused_shared) {
         const dim3 reduce_grid((c.width + joint_threads - 1) / joint_threads, tokens);
         qwen4_grouped_reduce<<<reduce_grid, joint_threads, 0, stream>>>(workspace, c.width, c.routed_hidden);
     }
 
     // Shared intermediates overwrite the completed routed gate/up workspace.
-    if (q8 && c.shared_hidden == 512 && tokens >= 16) {
+    if (fused_shared) {
         constexpr unsigned tile = 8;
         const unsigned tiles_y = (tokens + tile - 1) / tile;
         qwen4_shared_pair<true, tile><<<dim3(64, tiles_y), 128, 0, stream>>>(
