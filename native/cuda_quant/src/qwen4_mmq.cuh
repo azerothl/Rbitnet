@@ -7,6 +7,14 @@ struct Qwen4Q8Block {
     float scale;
 };
 
+// Match one 256-weight IQ superblock per warp. Keep scales out of the
+// packed lanes so adjacent threads read adjacent aligned pairs of words.
+struct Qwen4Q8Tile {
+    int2 words[32];
+    float scales[8];
+};
+static_assert(sizeof(Qwen4Q8Tile) == 8 * sizeof(Qwen4Q8Block));
+
 enum class Qwen4Q8Mode { Off, Gate, Down, Both };
 
 Qwen4Q8Mode qwen4_q8_mode() {
@@ -28,10 +36,10 @@ bool qwen4_use_q8(const RbitnetQwen4JointFfnConfig &c, Qwen4GroupedMode mode) {
 // Reuse the gate buffer for down after gate/up has finished on the same stream.
 size_t qwen4_q8_cells(const RbitnetQwen4JointFfnConfig &c, Qwen4GroupedMode mode, unsigned tokens) {
     static_assert(sizeof(Qwen4Q8Block) == 9 * sizeof(float));
-    return qwen4_use_q8(c, mode) ? size_t(tokens) * c.selected * (c.routed_hidden / 32) * 9 : 0;
+    return qwen4_use_q8(c, mode) ? size_t(tokens) * c.selected * (c.routed_hidden / 32) * 9 + 1 : 0;
 }
 
-template<bool Gate>
+template<bool Gate, bool Tiled>
 __global__ void qwen4_pack_q8(const float *inputs, JointBatchWorkspace ws, Qwen4Q8Block *output) {
     constexpr unsigned groups = Gate ? 64 : 128;
     const unsigned group = blockIdx.x * 8 + threadIdx.x / 32;
@@ -45,15 +53,46 @@ __global__ void qwen4_pack_q8(const float *inputs, JointBatchWorkspace ws, Qwen4
         peak = fmaxf(peak, __shfl_xor_sync(0xffffffffu, peak, i));
     const float d = peak / 127.f;
     const int q = d > 0 ? __float2int_rn(x / d) : 0;
-    reinterpret_cast<signed char *>(output[group].packed)[lane] = static_cast<signed char>(q);
-    if (!lane) output[group].scale = d;
+    if constexpr (Tiled) {
+        auto &tile = reinterpret_cast<Qwen4Q8Tile *>(output)[blockIdx.x];
+        reinterpret_cast<signed char *>(tile.words)[threadIdx.x] = static_cast<signed char>(q);
+        if (!lane) tile.scales[threadIdx.x / 32] = d;
+    } else {
+        reinterpret_cast<signed char *>(output[group].packed)[lane] = static_cast<signed char>(q);
+        if (!lane) output[group].scale = d;
+    }
 }
 
 // Each byte of an IQ grid is a positive magnitude. Apply the sign bits
 // independently, without carrying across adjacent signed bytes.
 __device__ __forceinline__ int qwen4_signed_grid(unsigned grid, unsigned signs) {
-    const unsigned mask = __vcmpne4((signs * 0x01010101u) & 0x08040201u, 0u);
-    return int(__vsub4(grid ^ mask, mask));
+    // Spread four bits to the low bit of each byte. Negate within seven
+    // bits first so even zero cannot carry into the next magnitude.
+    const unsigned bits = ((signs & 15u) * 0x00204081u) & 0x01010101u;
+    return int(((grid ^ (bits * 127u)) + bits) ^ (bits << 7));
+}
+
+// At each level pair two columns and exchange only the partials
+// needed by the other half. Lane groups finish separate tokens using
+// the same 16,8,4,2,1 summation tree as the single-output reduction.
+template<unsigned Active, unsigned Step = 16, unsigned N>
+__device__ __forceinline__ float qwen4_tile_sum(float (&values)[N]) {
+    if constexpr (Active > 1) {
+        const bool upper = (threadIdx.x & Step) != 0;
+        #pragma unroll
+        for (unsigned j = 0; j < Active / 2; ++j) {
+            const float a = values[j], b = values[j + Active / 2];
+            const float other = __shfl_xor_sync(0xffffffffu, upper ? a : b, Step);
+            values[j] = (upper ? b : a) + other;
+        }
+        return qwen4_tile_sum<Active / 2, Step / 2>(values);
+    } else {
+        float sum = values[0];
+        #pragma unroll
+        for (unsigned step = Step; step; step >>= 1)
+            sum += __shfl_down_sync(0xffffffffu, sum, step);
+        return sum;
+    }
 }
 
 template<unsigned Type, bool Gate, unsigned N>
@@ -63,60 +102,56 @@ __device__ __forceinline__ void qwen4_q8_row(const RbitnetIqCodebooks &tables,
     const unsigned lane = threadIdx.x % 32;
     constexpr unsigned blocks = Gate ? 8 : 2;
     float sums[N]{}, ups[N]{};
-    const Qwen4Q8Block *cols[N];
+    const Qwen4Q8Tile *cols[N];
     #pragma unroll
     for (unsigned i = 0; i < N; ++i) {
         const unsigned col = Gate ? tile.assignments[i] / 8 : tile.assignments[i];
-        cols[i] = packed + col * blocks * 8 + lane / 4;
+        cols[i] = reinterpret_cast<const Qwen4Q8Tile *>(packed) + col * blocks;
     }
     #pragma unroll 2
     for (unsigned b = 0; b < blocks; ++b) {
         const unsigned off = b * iq_block_bytes(Type);
-        const auto w = iq_coefficients<Type>(tables, weights + off, lane / 4, lane % 4);
+        const auto w = iq_coefficients<Type, true>(tables, weights + off, lane / 4, lane % 4);
         const int lo = qwen4_signed_grid(unsigned(w.grid), w.signs);
         const int hi = qwen4_signed_grid(unsigned(w.grid >> 32), w.signs >> 4);
         int ulo = 0, uhi = 0;
         float uscale = 0;
         if constexpr (Gate) {
-            const auto u = iq_coefficients<Type>(tables, up + off, lane / 4, lane % 4);
+            const auto u = iq_coefficients<Type, true>(tables, up + off, lane / 4, lane % 4);
             ulo = qwen4_signed_grid(unsigned(u.grid), u.signs);
             uhi = qwen4_signed_grid(unsigned(u.grid >> 32), u.signs >> 4);
             uscale = u.scale;
         }
         #pragma unroll
         for (unsigned i = 0; i < N; ++i) {
-            const auto &x = cols[i][b * 8];
-            const int a = x.packed[2 * (lane % 4)], h = x.packed[2 * (lane % 4) + 1];
+            const auto &x = cols[i][b];
+            const int2 pair = x.words[lane];
+            const float scale = x.scales[lane / 4];
+            const int a = pair.x, h = pair.y;
             const int dot = __dp4a(hi, h, __dp4a(lo, a, 0));
-            sums[i] = fmaf(float(dot), w.scale * x.scale, sums[i]);
+            sums[i] = fmaf(float(dot), w.scale * scale, sums[i]);
             if constexpr (Gate) {
                 const int udot = __dp4a(uhi, h, __dp4a(ulo, a, 0));
-                ups[i] = fmaf(float(udot), uscale * x.scale, ups[i]);
+                ups[i] = fmaf(float(udot), uscale * scale, ups[i]);
             }
         }
     }
-    #pragma unroll
-    for (int step = 16; step; step >>= 1) {
-        #pragma unroll
-        for (unsigned i = 0; i < N; ++i) {
-            sums[i] += __shfl_down_sync(0xffffffffu, sums[i], step);
-            if constexpr (Gate) ups[i] += __shfl_down_sync(0xffffffffu, ups[i], step);
-        }
-    }
-    if (lane) return;
-    #pragma unroll
-    for (unsigned i = 0; i < N; ++i) {
-        if (i >= tile.count) break;
-        const unsigned token = tile.assignments[i] / 8, slot = tile.assignments[i] % 8;
-        if constexpr (Gate)
-            ws.activation(token)[slot * 512 + row] = (sums[i] / (1.f + expf(-sums[i]))) * ups[i];
-        else
-            ws.activation(token)[4096 + slot * 2048 + row] = ws.probabilities(token)[slot] * sums[i];
-    }
+    const float value = qwen4_tile_sum<N>(sums);
+    float u = 0;
+    if constexpr (Gate) u = qwen4_tile_sum<N>(ups);
+    const unsigned i = lane / (32 / N);
+    if (lane % (32 / N) || i >= tile.count) return;
+    const unsigned token = tile.assignments[i] / 8, slot = tile.assignments[i] % 8;
+    if constexpr (Gate)
+        ws.activation(token)[slot * 512 + row] = (value / (1.f + expf(-value))) * u;
+    else
+        ws.activation(token)[4096 + slot * 2048 + row] = ws.probabilities(token)[slot] * value;
 }
 
 template<unsigned Type, bool Gate>
-__global__ void qwen4_mmq(const RbitnetIqCodebooks *tables, const uint8_t *weights,
+// Leave room for at least five resident four-warp blocks on SM89
+// even when eight token columns are active in the paired projection.
+__global__ void __launch_bounds__(128, 5) qwen4_mmq(const RbitnetIqCodebooks *tables, const uint8_t *weights,
     const uint8_t *up, const Qwen4Q8Block *packed, JointBatchWorkspace ws,
     const unsigned *count, const Qwen4WideExpertTile *tiles) {
     constexpr unsigned rows = Gate ? 512 : 2048;

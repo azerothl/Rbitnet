@@ -167,6 +167,10 @@ __global__ void qwen4_batch_shared_down(const uint8_t *down, size_t row_bytes,
 
 bool qwen4_joint_batch_supported(const RbitnetQwen4FfnDescriptor &descriptor,
     const JointFfnPlan &plan) {
+    // IQ superblock strides are even. Keep unaligned external banks
+    // on the byte-safe scalar path instead of issuing halfword loads.
+    for (unsigned i = 2; i <= 4; ++i)
+        if (reinterpret_cast<uintptr_t>(descriptor.matrices[i].weights) & 1u) return false;
     return descriptor.config.selected == joint_batch_slots
         && descriptor.matrices[2].type == descriptor.matrices[3].type
         && plan.gate_kind == QuantKind::Q8_0 && plan.up_kind == QuantKind::Q8_0
@@ -249,6 +253,8 @@ bool enqueue_qwen4_joint_batch(const RbitnetQwen4FfnDescriptor &descriptor,
     const auto *routed_up = static_cast<const uint8_t *>(m[3].weights);
     auto *q8 = qwen4_use_q8(c, grouped) ? reinterpret_cast<Qwen4Q8Block *>(
         scratch + stride * tokens + qwen4_grouped_schedule_cells(tokens)) : nullptr;
+    if (q8 && (reinterpret_cast<uintptr_t>(q8) & 7u))
+        q8 = reinterpret_cast<Qwen4Q8Block *>(reinterpret_cast<float *>(q8) + 1);
     static const bool request_mma = [] {
         const auto *v = std::getenv("RBITNET_QWEN4_CUDA_EXPERT_MMA");
         return v && !std::strcmp(v, "1");
@@ -257,7 +263,12 @@ bool enqueue_qwen4_joint_batch(const RbitnetQwen4FfnDescriptor &descriptor,
     const auto *wide = reinterpret_cast<const Qwen4WideExpertTile *>(tiles);
     const bool gate_q8 = q8 && qwen4_q8_mode() != Qwen4Q8Mode::Down;
     const bool down_q8 = q8 && qwen4_q8_mode() != Qwen4Q8Mode::Gate;
-    if (gate_q8) qwen4_pack_q8<true><<<tokens * 8, 256, 0, stream>>>(inputs, workspace, q8);
+    if (gate_q8) {
+        if (expert_mma)
+            qwen4_pack_q8<true, false><<<tokens * 8, 256, 0, stream>>>(inputs, workspace, q8);
+        else
+            qwen4_pack_q8<true, true><<<tokens * 8, 256, 0, stream>>>(inputs, workspace, q8);
+    }
 #define RBITNET_QWEN4_BATCH_GATE_UP(id) \
     case id: \
         if (gate_q8 && expert_mma) { \
@@ -291,7 +302,12 @@ bool enqueue_qwen4_joint_batch(const RbitnetQwen4FfnDescriptor &descriptor,
         const char *warps = std::getenv("RBITNET_QWEN4_CUDA_GROUPED_DOWN_WARPS");
         return warps ? std::strcmp(warps, "4") == 0 : qwen4_configured_grouped_mode().automatic;
     }();
-    if (down_q8) qwen4_pack_q8<false><<<tokens * 16, 256, 0, stream>>>(inputs, workspace, q8);
+    if (down_q8) {
+        if (expert_mma)
+            qwen4_pack_q8<false, false><<<tokens * 16, 256, 0, stream>>>(inputs, workspace, q8);
+        else
+            qwen4_pack_q8<false, true><<<tokens * 16, 256, 0, stream>>>(inputs, workspace, q8);
+    }
 #define RBITNET_QWEN4_BATCH_DOWN(id) \
     case id: \
         if (down_q8 && expert_mma) { \

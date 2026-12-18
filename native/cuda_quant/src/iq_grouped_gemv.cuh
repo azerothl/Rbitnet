@@ -36,20 +36,28 @@ struct IqCoefficients {
     float scale;
 };
 
-template<unsigned type>
+// Grouped prefill owns contiguous GGUF rows with even strides. Use
+// halfword loads there, retaining byte loads for external unaligned inputs.
+template<bool Aligned>
+__device__ __forceinline__ uint16_t iq_halfword(const uint8_t *p) {
+    if constexpr (Aligned) return *reinterpret_cast<const uint16_t *>(p);
+    return iq_read_le16(p);
+}
+
+template<unsigned type, bool Aligned = false>
 __device__ __forceinline__ IqCoefficients iq_coefficients(
     const RbitnetIqCodebooks &tables, const uint8_t *block, unsigned group, unsigned subgroup) {
-    const float d = fp16_bits_to_f32(iq_read_le16(block));
+    const float d = fp16_bits_to_f32(iq_halfword<Aligned>(block));
     if constexpr (type == 16) {
         const uint8_t *packed = block + 2 + group * 8;
-        const uint32_t aux = iq_read_le32(packed + 4);
+        const uint32_t aux = iq_halfword<Aligned>(packed + 4) | (uint32_t(iq_halfword<Aligned>(packed + 6)) << 16);
         return {
             tables.iq2_xxs[packed[subgroup]],
             tables.signs[(aux >> (7 * subgroup)) & 127],
             d * (0.5f + float(aux >> 28)) * 0.25f,
         };
     } else if constexpr (type == 17) {
-        const uint16_t packed = iq_read_le16(block + 2 + group * 8 + subgroup * 2);
+        const uint16_t packed = iq_halfword<Aligned>(block + 2 + group * 8 + subgroup * 2);
         const unsigned scale = (block[66 + group] >> (4 * (subgroup / 2))) & 15;
         return {
             tables.iq2_xs[packed & 511],
@@ -57,10 +65,11 @@ __device__ __forceinline__ IqCoefficients iq_coefficients(
             d * (0.5f + float(scale)) * 0.25f,
         };
     } else if constexpr (type == 18) {
-        const uint32_t aux = iq_read_le32(block + 66 + group * 4);
-        const uint8_t *indices = block + 2 + group * 8 + subgroup * 2;
-        const uint64_t low = tables.iq3_xxs[indices[0]];
-        const uint64_t high = tables.iq3_xxs[indices[1]];
+        const uint32_t aux = iq_halfword<Aligned>(block + 66 + group * 4)
+            | (uint32_t(iq_halfword<Aligned>(block + 68 + group * 4)) << 16);
+        const uint16_t indices = iq_halfword<Aligned>(block + 2 + group * 8 + subgroup * 2);
+        const uint64_t low = tables.iq3_xxs[indices & 255];
+        const uint64_t high = tables.iq3_xxs[indices >> 8];
         return {
             low | (high << 32),
             tables.signs[(aux >> (7 * subgroup)) & 127],
