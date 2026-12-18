@@ -111,9 +111,22 @@ bool enqueue_qwen4_prefill_layer(const RbitnetQwen4StackLayer &layer,
     return true;
 }
 
+// The normalized buffer is unused until the first mixer. Stage one
+// embedding per token there and broadcast it in the same stream.
+__global__ void qwen4_expand_input(const float *rows, float *residual, unsigned width,
+    unsigned streams, unsigned *positions, unsigned start) {
+    const unsigned i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i < width * streams)
+        residual[size_t(blockIdx.y) * width * streams + i] = rows[size_t(blockIdx.y) * width + i % width];
+    if (!blockIdx.y && !i) {
+        positions[0] = start;
+        positions[1] = attention_tile;
+    }
+}
+
 int qwen4_prefill_stack(const RbitnetQwen4StackLayer *layers, unsigned count, unsigned position,
     unsigned tokens, const float *residual, float *result,
-    const RbitnetQwen4DevicePle *ple, unsigned ple_layer) {
+    const RbitnetQwen4DevicePle *ple, unsigned ple_layer, bool compact = false) {
     if (!layers || !count || !residual) return 1;
     const unsigned max_tokens = ple ? qwen4_resident_tokens : 32;
     if (count > qwen4_stack_limit || tokens < 2 || tokens > max_tokens) return 3;
@@ -176,12 +189,21 @@ int qwen4_prefill_stack(const RbitnetQwen4StackLayer *layers, unsigned count, un
     static_assert(sizeof(unsigned) == sizeof(float));
     const size_t bytes = scratch.cells * sizeof(float);
     auto *host = qwen4_prefill_stack_buffers.host;
-    std::memcpy(host, residual, bytes);
-    // The second position is used only when a chunk crosses the first KV tile.
-    const unsigned positions[] = {position, attention_tile};
-    std::memcpy(host + scratch.cells, positions, sizeof(positions));
-    if (cudaMemcpyAsync(scratch.residual, host, bytes + sizeof(positions),
-            cudaMemcpyHostToDevice, stream) != cudaSuccess) return fail();
+    if (compact) {
+        const size_t input_bytes = size_t(width) * tokens * sizeof(float);
+        std::memcpy(host, residual, input_bytes);
+        if (cudaMemcpyAsync(scratch.normalized, host, input_bytes,
+                cudaMemcpyHostToDevice, stream) != cudaSuccess) return fail();
+        qwen4_expand_input<<<dim3((width * streams + 255) / 256, tokens), 256, 0, stream>>>(
+            scratch.normalized, scratch.residual, width, streams, scratch.position, position);
+    } else {
+        std::memcpy(host, residual, bytes);
+        // The second position is used only when a chunk crosses the first KV tile.
+        const unsigned positions[] = {position, attention_tile};
+        std::memcpy(host + scratch.cells, positions, sizeof(positions));
+        if (cudaMemcpyAsync(scratch.residual, host, bytes + sizeof(positions),
+                cudaMemcpyHostToDevice, stream) != cudaSuccess) return fail();
+    }
     if (ple && !upload_qwen4_device_ple(*ple, ple_plan, qwen4_prefill_ple_buffers.device, stream))
         return fail();
     for (unsigned i = 0; i < count; ++i) {
@@ -211,4 +233,11 @@ extern "C" int rbitnet_cuda_qwen4_prefill_stack_ple(const RbitnetQwen4StackLayer
     const RbitnetQwen4DevicePle *ple, unsigned ple_layer) {
     if (!ple) return 1;
     return qwen4_prefill_stack(layers, count, position, tokens, residual, result, ple, ple_layer);
+}
+
+extern "C" int rbitnet_cuda_qwen4_prefill_stack_ple_compact(const RbitnetQwen4StackLayer *layers,
+    unsigned count, unsigned position, unsigned tokens, const float *residual, float *result,
+    const RbitnetQwen4DevicePle *ple, unsigned ple_layer) {
+    if (!ple || result) return 1;
+    return qwen4_prefill_stack(layers, count, position, tokens, residual, nullptr, ple, ple_layer, true);
 }

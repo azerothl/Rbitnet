@@ -338,18 +338,53 @@ __device__ __forceinline__ Qwen4MmaWord qwen4_packed_word(
         d * (0.5f + float(scale)) * (Type == 18 ? 0.5f : 0.25f)};
 }
 
+// Precondition 32 weights into two consecutive k16 operands. A lane
+// expands one eight-byte grid. Exchange the inner words with its neighbor
+// to put signed bytes in MMA order without a full model-sized INT8 copy.
+struct Qwen4MmaPair {
+    int code[2];
+    float scale[2];
+};
+
+template<unsigned Type>
+__device__ __forceinline__ Qwen4MmaPair qwen4_mma_pair(
+    const RbitnetIqCodebooks &tables, const uint8_t *w, unsigned group) {
+    const unsigned sub = threadIdx.x % 4;
+    const auto c = iq_coefficients<Type, true>(tables, w, group, (sub / 2) + (sub % 2) * 2);
+    const int lo = qwen4_signed_grid(unsigned(c.grid), c.signs);
+    const int hi = qwen4_signed_grid(unsigned(c.grid >> 32), c.signs >> 4);
+    const bool odd = sub % 2;
+    const int exchanged = __shfl_xor_sync(0xffffffff, odd ? lo : hi, 1);
+    float d0 = c.scale, d1 = c.scale;
+    if constexpr (Type == 17 || Type == 22) {
+        const float other = __shfl_xor_sync(0xffffffff, c.scale, 1);
+        if (odd) d0 = other;
+        else d1 = other;
+    }
+    return {{odd ? exchanged : lo, odd ? hi : exchanged}, {d0, d1}};
+}
+
 // The IQ2_XS and IQ2_S sub-scale can change every 16 columns.
 // Each four-lane group supplies one row fragment of 16 signed bytes.
-template<unsigned Type, bool Prepack, unsigned Groups>
+template<unsigned Type, bool Prepack, unsigned Groups, bool Pair>
 __device__ __forceinline__ void qwen4_iq_mma_step(const RbitnetIqCodebooks &tables,
     const Qwen4SignedIQ *lut,
     const uint8_t *w, size_t stride, unsigned k,
-    const int *xs, const float *scales0, const float *scales1, float *sums) {
+    const int *xs, const float *scales0, const float *scales1, float *sums, Qwen4MmaPair *pairs) {
 #if __CUDA_ARCH__ >= 800
     const unsigned sub = threadIdx.x % 4;
     int lo, hi;
     float da, db;
-    if constexpr (Prepack) {
+    if constexpr (Pair) {
+        if (!(k % 2)) {
+            pairs[0] = qwen4_mma_pair<Type>(tables, w, k / 2);
+            pairs[1] = qwen4_mma_pair<Type>(tables, w + 8 * stride, k / 2);
+        }
+        lo = pairs[0].code[k % 2];
+        hi = pairs[1].code[k % 2];
+        da = pairs[0].scale[k % 2];
+        db = pairs[1].scale[k % 2];
+    } else if constexpr (Prepack) {
         const auto a = qwen4_packed_word<Type>(tables, *lut, w, k, sub);
         const auto b = qwen4_packed_word<Type>(tables, *lut, w + 8 * stride, k, sub);
         lo = a.value;
@@ -458,6 +493,7 @@ __global__ void qwen4_expert_mma(const RbitnetIqCodebooks *tables, const uint8_t
                     w = storage + 2 * sizeof(Stage) + (row % 64) * pitch + block * bytes;
                 }
             }
+            Qwen4MmaPair pair[2], up_pair[2];
             #pragma unroll 2
             for (unsigned k = 0; k < 16; ++k) {
                 int x[groups];
@@ -472,9 +508,9 @@ __global__ void qwen4_expert_mma(const RbitnetIqCodebooks *tables, const uint8_t
                     d0[n] = __shfl_sync(0xffffffffu, v.scale, sub * 8);
                     d1[n] = __shfl_sync(0xffffffffu, v.scale, sub * 8 + 4);
                 }
-                qwen4_iq_mma_step<Type, Prepack, groups>(*tables, lut, w, Pipeline ? pitch : stride, k, x, d0, d1, g);
+                qwen4_iq_mma_step<Type, Prepack, groups, Pipeline>(*tables, lut, w, Pipeline ? pitch : stride, k, x, d0, d1, g, pair);
                 if constexpr (Gate)
-                    qwen4_iq_mma_step<Type, Prepack, groups>(*tables, lut, other, Pipeline ? pitch : stride, k, x, d0, d1, u);
+                    qwen4_iq_mma_step<Type, Prepack, groups, Pipeline>(*tables, lut, other, Pipeline ? pitch : stride, k, x, d0, d1, u, up_pair);
             }
         }
         #pragma unroll

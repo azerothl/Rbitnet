@@ -5,6 +5,22 @@
 namespace {
 // Distinguish new contexts even when the allocator recycles their address.
 std::atomic<uint64_t> qwen4_context_serial{0};
+// Keep the scalar L2 reduction tree. Transpose the four stripes after
+// normalization so a single float4 load recovers each lane's original values.
+__global__ void qwen4_vector_l2(float *qkv, float epsilon, unsigned stride) {
+    float *x = qkv + size_t(blockIdx.y) * stride + blockIdx.x * 128;
+    const unsigned i = threadIdx.x;
+    const float v = x[i];
+    float sum = v * v;
+    for (int step = 16; step; step /= 2)
+        sum += __shfl_down_sync(0xffffffff, sum, step);
+    __shared__ float sums[4];
+    if (!(i % 32)) sums[i / 32] = sum;
+    __syncthreads();
+    const float scale = 1.f / sqrtf(fmaxf(sums[0] + sums[1] + sums[2] + sums[3], epsilon));
+    x[(i % 32) * 4 + i / 32] = v * scale;
+}
+
 // Adjacent value rows share the same query, key, decay and beta. Keep
 // both states in registers and preserve the original 32-lane dot tree.
 __global__ void qwen4_delta_pair(float *state, const float *qkv, const float *gates,
@@ -26,12 +42,15 @@ __global__ void qwen4_delta_pair(float *state, const float *qkv, const float *ga
         const float *current = qkv + size_t(t) * (2 * keys + values);
         const float *gate = gates + size_t(t) * 2 * num_v + vh;
         const float b = gate[0], decay = gate[num_v];
-        float k[4], q[4], dot[2]{}, output[2]{};
+        const unsigned col = kh * head + lane * 4;
+        const float4 qv = *reinterpret_cast<const float4 *>(current + col);
+        const float4 kv = *reinterpret_cast<const float4 *>(current + keys + col);
+        const float2 vv = *reinterpret_cast<const float2 *>(current + 2 * keys + row);
+        const float q[] = {qv.x, qv.y, qv.z, qv.w};
+        const float k[] = {kv.x, kv.y, kv.z, kv.w};
+        float dot[2]{}, output[2]{};
         #pragma unroll
         for (unsigned j = 0; j < 4; ++j) {
-            const unsigned col = kh * head + lane + j * 32;
-            q[j] = current[col];
-            k[j] = current[keys + col];
             #pragma unroll
             for (unsigned r = 0; r < 2; ++r) {
                 cells[r][j] = __fmul_rn(cells[r][j], decay);
@@ -43,7 +62,7 @@ __global__ void qwen4_delta_pair(float *state, const float *qkv, const float *ga
             #pragma unroll
             for (int step = 16; step; step /= 2)
                 dot[r] += __shfl_xor_sync(0xffffffff, dot[r], step);
-            const float delta = (current[2 * keys + row + r] - dot[r]) * b;
+            const float delta = ((r ? vv.y : vv.x) - dot[r]) * b;
             #pragma unroll
             for (unsigned j = 0; j < 4; ++j) {
                 cells[r][j] = __fadd_rn(cells[r][j], __fmul_rn(k[j], delta));
@@ -281,8 +300,12 @@ struct ResidentQwen4Delta {
             qwen_conv_block<true><<<(channels + 255) / 256, 256, 0, launch_stream>>>(mixed,
                 recurrent + state_len(), constants, cfg.conv, channels, activated, count, mixed_stride);
         }
-        qwen_l2<<<dim3(2 * cfg.num_k, count), 128, 0, launch_stream>>>(
-            activated, cfg.head, cfg.epsilon, channels);
+        if (cfg.head == 128 && count >= 16)
+            qwen4_vector_l2<<<dim3(2 * cfg.num_k, count), 128, 0, launch_stream>>>(
+                activated, cfg.epsilon, channels);
+        else
+            qwen_l2<<<dim3(2 * cfg.num_k, count), 128, 0, launch_stream>>>(
+                activated, cfg.head, cfg.epsilon, channels);
         // Head 128 has an exact multiple of eight rows per CTA.
         if (cfg.head == 128 && count >= 16) {
             qwen4_prepare_delta<<<(cfg.num_v * count + 127) / 128, 128, 0, launch_stream>>>(

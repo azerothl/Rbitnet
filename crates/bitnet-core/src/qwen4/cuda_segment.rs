@@ -162,6 +162,23 @@ fn prefill_ple_function() -> Option<PrefillPleRun> {
     })
 }
 
+fn compact_ple_function() -> Option<PrefillPleRun> {
+    static RUN: OnceLock<Option<PrefillPleRun>> = OnceLock::new();
+    *RUN.get_or_init(|| {
+        prefill_ple_function()?;
+        unsafe {
+            load_cuda_quant_library()?
+                .get::<PrefillPleRun>(b"rbitnet_cuda_qwen4_prefill_stack_ple_compact\0")
+                .ok()
+                .map(|symbol| *symbol)
+        }
+    })
+}
+
+pub(super) fn compact_ple_available() -> bool {
+    compact_ple_function().is_some()
+}
+
 pub(super) fn prefill_ple_available() -> bool {
     prefill_ple_function().is_some()
 }
@@ -176,15 +193,26 @@ pub(super) fn run_prefill_stack(
     let run = prefill_stack_function()?;
     let first = layers.first()?;
     let span = (first.mixers[0].width as usize).checked_mul(first.mixers[0].streams as usize)?;
+    let compact = cache_only && ple.is_some() && compact_ple_available();
+    let input_width = if compact {
+        first.mixers[0].width as usize
+    } else {
+        span
+    };
     let capacity = if ple.is_some() {
         MAX_RESIDENT_CHUNK_TOKENS
     } else {
         MAX_CHUNK_TOKENS
     };
-    if !(2..=capacity).contains(&residuals.len()) || residuals.iter().any(|row| row.len() != span) {
+    if !(2..=capacity).contains(&residuals.len())
+        || residuals.iter().any(|row| row.len() != input_width)
+    {
         return None;
     }
-    let mut buffer: Vec<f32> = residuals.iter().flatten().copied().collect();
+    let mut buffer = Vec::with_capacity(input_width.checked_mul(residuals.len())?);
+    for row in residuals.iter() {
+        buffer.extend_from_slice(row);
+    }
     let output = if cache_only {
         std::ptr::null_mut()
     } else {
@@ -197,7 +225,12 @@ pub(super) fn run_prefill_stack(
     let tokens = residuals.len().try_into().ok()?;
     let status = unsafe {
         if let Some((layer, prepared)) = ple {
-            prefill_ple_function()?(
+            let run_ple = if compact {
+                compact_ple_function()?
+            } else {
+                prefill_ple_function()?
+            };
+            run_ple(
                 layers.as_ptr(),
                 count,
                 position,
@@ -243,7 +276,11 @@ pub(super) fn run_prefill_stack(
         })
         .sum::<u64>()
         * residuals.len() as u64;
-    crate::perf::record_gpu_transfer(bytes + 4, if cache_only { 0 } else { bytes }, projections);
+    crate::perf::record_gpu_transfer(
+        bytes + if compact { 0 } else { 8 },
+        if cache_only { 0 } else { bytes },
+        projections,
+    );
     if !cache_only {
         for (residual, row) in residuals.iter_mut().zip(buffer.chunks_exact(span)) {
             residual.copy_from_slice(row);

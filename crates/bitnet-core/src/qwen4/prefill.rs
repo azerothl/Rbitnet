@@ -119,9 +119,16 @@ impl Model {
     ) -> Result<()> {
         check_cancellation()?;
         let projections = self.projections();
+        let compact = self.ple.is_some() && cuda_segment::compact_ple_available();
         let mut residuals = tokens
             .iter()
-            .map(|&token| self.input_residual(token))
+            .map(|&token| {
+                if compact {
+                    self.embedding.row(&self.archive, token as usize)
+                } else {
+                    self.input_residual(token)
+                }
+            })
             .collect::<Result<Vec<_>>>()?;
 
         let layers = self.blocks.len();
@@ -142,6 +149,13 @@ impl Model {
                 }
             }
             return Ok(());
+        }
+        // A refused compact call has not consumed these rows. Expand them
+        // before any CPU or non-PLE segment sees the residuals.
+        if compact {
+            for row in &mut residuals {
+                *row = row.repeat(self.streams);
+            }
         }
         // Both paths advance the recurrent and KV state in token order within each layer.
         let mut layer = 0;

@@ -61,6 +61,13 @@ RBITNET_CUDA_API int rbitnet_cuda_qwen4_prefill_stack_ple(
     unsigned tokens, const float *residual, float *result,
     const RbitnetQwen4DevicePle *ple, unsigned ple_layer);
 
+/* Cache-only PLE stack. Input holds tokens * width floats, shared by
+ * all hyperconnection streams. The result pointer must be null. */
+RBITNET_CUDA_API int rbitnet_cuda_qwen4_prefill_stack_ple_compact(
+    const RbitnetQwen4StackLayer *layers, unsigned count, unsigned position,
+    unsigned tokens, const float *residual, float *result,
+    const RbitnetQwen4DevicePle *ple, unsigned ple_layer);
+
 /* The descriptors borrow distinct sequence contexts. Workspace pointers are
  * unused here; workspace_bytes describes the required native scratch. A
  * successful call advances every member to position + 1 and returns span

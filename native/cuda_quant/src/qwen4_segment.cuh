@@ -266,7 +266,10 @@ static int qwen4_layer_stack(const RbitnetQwen4StackLayer *layers, unsigned coun
         return v && !std::strcmp(v, "1");
     }();
     // Before the split-KV threshold dynamic shared memory changes every step.
-    if (graphs && head && position >= attention_tile) {
+    // A one-off logits call at the end of a KV tile cannot reuse its
+    // graph on the next step. Avoid instantiating the whole stack for it.
+    if (graphs && head && position >= attention_tile
+        && (head->greedy || (position + 1) % attention_tile != 0)) {
         if (!qwen4_decode_graph(layers, count, position, scratch, *head, head_buffers,
                 stream, enqueue)) return fail();
     } else if (!enqueue()) return fail();
