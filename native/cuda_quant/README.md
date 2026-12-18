@@ -45,6 +45,8 @@ Set `RBITNET_QWEN4_CUDA_GROUPED_EXPERTS=0` to restore the previous defaults, inc
 
 Experimental Q8 activations for grouped routed experts are opt-in. Set `RBITNET_QWEN4_CUDA_MMQ=1` for both projections, `gate` for gate/up only or `down` for down only. Leave other grouped settings unset, then restart. The default (`0`) keeps FP32 activations. Generated text can change. See the [IQ × Q8 benchmark and numerical checks](../../docs/benchmarks/2026-12-18-qwen4-mmq/README.md).
 
+On SM80+ builds, `RBITNET_QWEN4_CUDA_DENSE_MMA=1` enables INT8 Tensor Core projections in the Qwen4 resident prompt stack (Q4_K, Q6_K and Q8_0). Use `2` to quantize the residual in a second pass or `k` for Q4_K and Q6_K only. Independently, `RBITNET_QWEN4_CUDA_EXPERT_MMA=1` switches active grouped MMQ experts from DP4A to MMA. Both options default to off and can change generated text. See the [Tensor Core comparison](../../docs/benchmarks/2026-12-18-qwen4-tensor/README.md).
+
 See the [Qwen4 prefill measurements](../../docs/benchmarks/2026-12-18-qwen4-prefill/README.md) for the corresponding v0.3.1 settings and a full-vocabulary comparison.
 
 Rust serializes only cold runtime loading and completes lazy driver initialization with `cudaFree(nullptr)` before returning a runtime. Per-model metrics/buffers stay independent and inference is not serialized by this lock. Hardware regression tests include eight simultaneous runtime loaders/uploads and parallel resident graph tests.

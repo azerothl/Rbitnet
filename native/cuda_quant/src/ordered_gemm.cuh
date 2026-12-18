@@ -126,6 +126,8 @@ void launch_ordered_gemm(QuantKind kind, const uint8_t *weights, size_t row_byte
     }
 }
 
+#include "qwen4_dense_mma.cuh"
+
 void launch_qwen4_prompt_projection(QuantKind kind, const uint8_t *weights, size_t row_bytes,
     const float *input, unsigned cols, unsigned rows, unsigned tokens, float *output,
     cudaStream_t stream) {
@@ -141,6 +143,16 @@ void launch_qwen4_prompt_projection(QuantKind kind, const uint8_t *weights, size
         const char *warps=std::getenv("RBITNET_QWEN4_CUDA_DENSE_WARPS");
         return warps && std::strcmp(warps,"4")==0;
     }();
+    if (reuse && qwen4_dense_storage && tokens >= 16 && cols <= qwen4_dense_cols
+        && rows <= qwen4_dense_rows && cols % 256 == 0
+        && ((rows % 64 == 0 && (kind == QuantKind::Q4_K || kind == QuantKind::Q6_K))
+            || (kind == QuantKind::Q8_0 && qwen4_dense_mode() != Qwen4DenseMode::K))) {
+        if (qwen4_dense_mode() == Qwen4DenseMode::Refine)
+            launch_qwen4_dense_mma<2>(kind, weights, row_bytes, input, cols, rows, tokens, output, stream);
+        else
+            launch_qwen4_dense_mma<1>(kind, weights, row_bytes, input, cols, rows, tokens, output, stream);
+        return;
+    }
     const bool wide_hc=kind==QuantKind::Q8_0 && cols>=4096;
     if(reuse && tokens>=8 && (rows>=1024 || (wide_hc && tokens>=24))) {
         if(wide_token_tile && tokens>=16) {

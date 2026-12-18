@@ -142,7 +142,10 @@ int qwen4_prefill_stack(const RbitnetQwen4StackLayer *layers, unsigned count, un
     }
 
     Qwen4PrefillScratch scratch;
-    if (!scratch.reserve(width, streams, tokens, max_projected, work_cells)) return 3;
+    const size_t extra = qwen4_dense_cells(tokens);
+    const size_t aligned = (work_cells + 3) & ~size_t(3);
+    if (!scratch.reserve(width, streams, tokens, max_projected, aligned + extra)) return 3;
+    Qwen4DenseScope dense(extra ? scratch.work + aligned : nullptr);
     const cudaStream_t stream = plans[0].state.stream;
     NativeCallCompletion completion(stream);
     auto fail = [&]() {

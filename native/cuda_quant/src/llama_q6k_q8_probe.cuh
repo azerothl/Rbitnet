@@ -166,12 +166,12 @@ __device__ __forceinline__ uint32_t q6k_mmq_codes(const Q6KMMQHalf &w, unsigned 
     return ((low | (high << 4)) + 0x60606060u) ^ 0x80808080u;
 }
 
-template<unsigned tile>
+template<unsigned tile, unsigned passes = 2, unsigned splits = q6k_probe_split_count>
 __global__ void llama_q6k_mmq_fp32(const uint8_t *weights, size_t row_bytes,
     const Q6Q8ActivationGroup *activation, unsigned groups, unsigned rows, unsigned tokens,
     float *output) {
 #if __CUDA_ARCH__ >= 800
-    constexpr unsigned rows_per_tile = 64, groups_per_tile = 4, passes = 2, groups_per_block = 16;
+    constexpr unsigned rows_per_tile = 64, groups_per_tile = 4, groups_per_block = 16;
     __shared__ __align__(16) Q6Q8ActivationGroup staged_activations[groups_per_tile * passes * tile];
 
     const unsigned row_base = blockIdx.x * rows_per_tile, token_base = blockIdx.y * tile;
@@ -180,8 +180,8 @@ __global__ void llama_q6k_mmq_fp32(const uint8_t *weights, size_t row_bytes,
     const auto *w0 = weights + size_t(row_base + row0) * row_bytes;
     const auto *w1 = weights + size_t(row_base + row1) * row_bytes;
     const unsigned blocks = groups / groups_per_block;
-    const unsigned first = blocks * blockIdx.z / q6k_probe_split_count;
-    const unsigned end = blocks * (blockIdx.z + 1) / q6k_probe_split_count;
+    const unsigned first = blocks * blockIdx.z / splits;
+    const unsigned end = blocks * (blockIdx.z + 1) / splits;
     output += size_t(blockIdx.z) * tokens * rows;
     float total[tile / 8][4] = {};
 
