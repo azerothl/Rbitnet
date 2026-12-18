@@ -65,15 +65,6 @@ __global__ void qwen4_pack_q8(const float *inputs, JointBatchWorkspace ws, Qwen4
     }
 }
 
-// Each byte of an IQ grid is a positive magnitude. Apply the sign bits
-// independently, without carrying across adjacent signed bytes.
-__device__ __forceinline__ int qwen4_signed_grid(unsigned grid, unsigned signs) {
-    // Spread four bits to the low bit of each byte. Negate within seven
-    // bits first so even zero cannot carry into the next magnitude.
-    const unsigned bits = ((signs & 15u) * 0x00204081u) & 0x01010101u;
-    return int(((grid ^ (bits * 127u)) + bits) ^ (bits << 7));
-}
-
 // At each level pair two columns and exchange only the partials
 // needed by the other half. Lane groups finish separate tokens using
 // the same 16,8,4,2,1 summation tree as the single-output reduction.

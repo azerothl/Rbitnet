@@ -105,7 +105,7 @@ void launch_split_attention(const float *k,const float *v,const float *q,const u
     unsigned kv_heads,unsigned heads,unsigned dim,unsigned window,float scale,unsigned capacity,
     unsigned count,float *scratch,float *out,cudaStream_t stream,const float *sinks=nullptr) {
     unsigned parts=(capacity+attention_tile-1)/attention_tile;
-    if (Specialize256 && dim == 256 && count >= 16)
+    if (Specialize256 && dim == 256)
         attention_partials<256><<<dim3(heads,parts,count),128,0,stream>>>(k,v,q,position,kv_heads,heads,dim,window,scale,parts,scratch);
     else
         attention_partials<<<dim3(heads,parts,count),128,0,stream>>>(k,v,q,position,kv_heads,heads,dim,window,scale,parts,scratch);

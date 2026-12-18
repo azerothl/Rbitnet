@@ -63,6 +63,18 @@ using Qwen4WideExpertTile = Qwen4ExpertTileStorage<8>;
 // Even at 512 tokens each top-k assignment fits in 12 bits. Keep the
 // existing schedule allocation and Q8 scratch offset for double-width tiles.
 using Qwen4MmqTile = Qwen4ExpertTileStorage<16, uint16_t>;
+using Qwen4Mma32Tile = Qwen4ExpertTileStorage<32, uint16_t>;
+// One short tail per expert. The other tiles each consume at least
+// 17 assignments. Both schedules fit the existing 8-wide allocation.
+constexpr unsigned mma32_min_tokens = 256;
+static_assert(sizeof(unsigned) + grouped_expert_limit * sizeof(Qwen4MmqTile)
+    + (grouped_token_limit * joint_batch_slots / 17) * sizeof(Qwen4Mma32Tile)
+    <= mma32_min_tokens * joint_batch_slots * sizeof(Qwen4WideExpertTile));
+
+__host__ __device__ inline Qwen4Mma32Tile *qwen4_long_tiles(Qwen4ExpertTile *tiles) {
+    return reinterpret_cast<Qwen4Mma32Tile *>(
+        reinterpret_cast<Qwen4MmqTile *>(tiles) + grouped_expert_limit);
+}
 static_assert(sizeof(Qwen4MmqTile) == sizeof(Qwen4WideExpertTile));
 static_assert(grouped_token_limit * joint_batch_slots <= 65536);
 
@@ -98,6 +110,7 @@ __global__ void qwen4_grouped_schedule(JointBatchWorkspace workspace, unsigned t
     constexpr unsigned assignments_per_lane =
         (grouped_token_limit * joint_batch_slots + joint_threads - 1) / joint_threads;
     __shared__ unsigned counts[grouped_expert_limit], offsets[grouped_expert_limit];
+    __shared__ unsigned tails[grouped_expert_limit];
     const unsigned tile_size = tile_mode & grouped_tile_count_mask;
     const unsigned lane = threadIdx.x;
     const unsigned total = tokens * joint_batch_slots;
@@ -116,12 +129,22 @@ __global__ void qwen4_grouped_schedule(JointBatchWorkspace workspace, unsigned t
     }
     __syncthreads();
     if (lane == 0) {
-        unsigned offset = 0;
+        unsigned offset = 0, tail = 0;
         for (unsigned expert = 0; expert < experts; ++expert) {
             offsets[expert] = offset;
-            offset += (counts[expert] + tile_size - 1) / tile_size;
+            if (tile_size == 32) {
+                tails[expert] = tail;
+                const unsigned rem = counts[expert] % 32;
+                tail += rem && rem <= 16;
+                offset += counts[expert] / 32 + (rem > 16);
+            } else {
+                offset += (counts[expert] + tile_size - 1) / tile_size;
+            }
         }
-        *tile_count = offset;
+        if (tile_size == 32) {
+            tile_count[0] = tail;
+            tile_count[1] = offset;
+        } else *tile_count = offset;
     }
     __syncthreads();
 
@@ -131,7 +154,14 @@ __global__ void qwen4_grouped_schedule(JointBatchWorkspace workspace, unsigned t
         if (assignment < total) {
             const unsigned expert = ids[i], rank = ranks[i];
             const unsigned index = offsets[expert] + rank / tile_size;
-            if (tile_size == 16) {
+            if (tile_size == 32) {
+                if (counts[expert] - (rank / 32) * 32 <= 16)
+                    qwen4_grouped_write_member(reinterpret_cast<Qwen4MmqTile *>(tiles),
+                        tails[expert], 16, expert, rank, counts[expert], assignment);
+                else
+                    qwen4_grouped_write_member(qwen4_long_tiles(tiles),
+                        index, 32, expert, rank, counts[expert], assignment);
+            } else if (tile_size == 16) {
                 qwen4_grouped_write_member(reinterpret_cast<Qwen4MmqTile *>(tiles),
                     index, tile_size, expert, rank, counts[expert], assignment);
             } else if (tile_size == 8) {

@@ -4,14 +4,39 @@
 namespace {
 constexpr unsigned hyper_threads = 128;
 
-__global__ void qwen4_hyper_normalize(const float *input, float *values, const float *weights, unsigned width,
+// A single warp per row for the 260 x 8192 hyperconnection projection.
+// Interleave 4 independent loads while retaining the scalar FMA order.
+__global__ void qwen4_hyper_q8(const uint8_t *weights, size_t stride,
+    const float *input, float *output) {
+    const unsigned row = blockIdx.x, lane = threadIdx.x;
+    const unsigned j = (lane % 8) * 4;
+    const auto *w = weights + row * stride;
+    float sum = 0;
+    #pragma unroll 4
+    for (unsigned block = lane / 8; block < 256; block += 4) {
+        const auto *p = w + block * 34;
+        const float d = fp16_bits_to_f32(*reinterpret_cast<const uint16_t *>(p));
+        const unsigned word = load_q6k_probe_word(p + 2 + j);
+        const float4 v = *reinterpret_cast<const float4 *>(input + block * 32 + j);
+        sum = fmaf(d * float(int8_t(word)), v.x, sum);
+        sum = fmaf(d * float(int8_t(word >> 8)), v.y, sum);
+        sum = fmaf(d * float(int8_t(word >> 16)), v.z, sum);
+        sum = fmaf(d * float(int8_t(word >> 24)), v.w, sum);
+    }
+    for (int step = 16; step; step >>= 1) sum += __shfl_down_sync(0xffffffff, sum, step);
+    if (!lane) output[row] = sum;
+}
+
+template<unsigned Width = 0>
+__global__ void qwen4_hyper_normalize(const float *input, float *values, const float *weights, unsigned runtime_width,
     unsigned streams, float epsilon) {
+    const unsigned width = Width ? Width : runtime_width;
     auto offset = size_t(blockIdx.x) * width;
     auto norm_offset = size_t(blockIdx.x % streams) * width;
     auto lane = threadIdx.x % 32, warp = threadIdx.x / 32;
     __shared__ double sums[hyper_threads / 32];
     double sum = 0.0;
-    for (unsigned i = threadIdx.x; i < width; i += blockDim.x) {
+    for (unsigned i = threadIdx.x; i < width; i += hyper_threads) {
         float value = input[offset + i];
         sum += double(__fmul_rn(value, value));
     }
@@ -21,7 +46,7 @@ __global__ void qwen4_hyper_normalize(const float *input, float *values, const f
     __syncthreads();
     float squares = float(sums[0] + sums[1] + sums[2] + sums[3]);
     float scale = 1.0f / sqrtf(squares / width + epsilon);
-    for (unsigned i = threadIdx.x; i < width; i += blockDim.x)
+    for (unsigned i = threadIdx.x; i < width; i += hyper_threads)
         values[offset + i] = __fmul_rn(__fmul_rn(input[offset + i], scale), weights[norm_offset + i]);
 }
 
@@ -112,11 +137,19 @@ void enqueue_qwen4_hyper(const RbitnetLlamaMatrix matrices[2], const QuantKind k
     float *separate_injection = nullptr) {
     const unsigned rank = matrices[1].cols;
     const unsigned output_stride = width + (scatter && !separate_injection ? streams : 0);
-    qwen4_hyper_normalize<<<streams * tokens, hyper_threads, 0, stream>>>(
-        input ? input : normalized, normalized, norm, width, streams, epsilon);
+    if (tokens == 1 && width == 2048)
+        qwen4_hyper_normalize<2048><<<streams, hyper_threads, 0, stream>>>(
+            input ? input : normalized, normalized, norm, width, streams, epsilon);
+    else
+        qwen4_hyper_normalize<<<streams * tokens, hyper_threads, 0, stream>>>(
+            input ? input : normalized, normalized, norm, width, streams, epsilon);
     auto project = [&](unsigned index, const float *input, float *output) {
         const auto &matrix = matrices[index];
-        if (tokens == 1)
+        // Spread the narrow hyperconnection over more SMs at decode.
+        if (tokens == 1 && kinds[index] == QuantKind::Q8_0 && matrix.cols == 8192 && matrix.rows == 260)
+            qwen4_hyper_q8<<<matrix.rows, 32, 0, stream>>>(
+                static_cast<const uint8_t *>(matrix.weights), matrix.row_bytes, input, output);
+        else if (tokens == 1)
             launch_quant_kernel(kinds[index], matrix.weights, matrix.row_bytes, input,
                 matrix.cols, matrix.rows, matrix.rows, output, stream);
         else

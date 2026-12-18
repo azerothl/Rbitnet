@@ -88,7 +88,16 @@ __device__ __forceinline__ IqCoefficients iq_coefficients(
     }
 }
 
-template<unsigned type>
+// Each byte of an IQ grid is a positive magnitude. Apply the sign bits
+// independently, without carrying across adjacent signed bytes.
+__device__ __forceinline__ int qwen4_signed_grid(unsigned grid, unsigned signs) {
+    // Spread four bits to the low bit of each byte. Negate within seven
+    // bits first so even zero cannot carry into the next magnitude.
+    const unsigned bits = ((signs & 15u) * 0x00204081u) & 0x01010101u;
+    return int(((grid ^ (bits * 127u)) + bits) ^ (bits << 7));
+}
+
+template<unsigned type, bool PackedSigns = false>
 __device__ __forceinline__ float iq_row_dot(
     const RbitnetIqCodebooks &tables, const uint8_t *row, const float *input, unsigned columns) {
     const unsigned lane = threadIdx.x % iq_warp_size;
@@ -101,11 +110,22 @@ __device__ __forceinline__ float iq_row_dot(
             input + size_t(block) * iq_elements + lane * 8);
         const float4 low = activation[0], high = activation[1];
         const float values[] = {low.x, low.y, low.z, low.w, high.x, high.y, high.z, high.w};
-        #pragma unroll
-        for (unsigned i = 0; i < 8; ++i) {
-            const float coefficient = float((weights.grid >> (8 * i)) & 255);
-            const float signed_value = weights.signs & (1u << i) ? -coefficient : coefficient;
-            sum = fmaf(weights.scale * signed_value, values[i], sum);
+        if constexpr (PackedSigns) {
+            #pragma unroll
+            for (unsigned half = 0; half < 2; ++half) {
+                const unsigned word = qwen4_signed_grid(unsigned(weights.grid >> (32 * half)),
+                    weights.signs >> (4 * half));
+                #pragma unroll
+                for (unsigned j = 0; j < 4; ++j)
+                    sum = fmaf(weights.scale * float(int8_t(word >> (8 * j))), values[4 * half + j], sum);
+            }
+        } else {
+            #pragma unroll
+            for (unsigned i = 0; i < 8; ++i) {
+                const float coefficient = float((weights.grid >> (8 * i)) & 255);
+                const float signed_value = weights.signs & (1u << i) ? -coefficient : coefficient;
+                sum = fmaf(weights.scale * signed_value, values[i], sum);
+            }
         }
     }
     for (int step = iq_warp_size / 2; step > 0; step /= 2) {
@@ -139,6 +159,47 @@ void launch_iquant_grouped(
     const float *input, unsigned input_stride, float *output, cudaStream_t stream) {
     iq_grouped_gemv_kernel<type><<<grid, iq_threads, 0, stream>>>(
         tables, weights, row_bytes, columns, rows, experts, expert_indices, input, input_stride, output);
+}
+
+// The two expert rows use the same eight activations per lane. Decode
+// both while the vector is live, preserving each independent FMA chain.
+template<unsigned Type>
+__global__ void iq_moe_pair_2048(const RbitnetIqCodebooks *tables,
+    const uint8_t *gate, const uint8_t *up, const unsigned *ids,
+    const float *input, float *activated) {
+    constexpr unsigned bytes = iq_block_bytes(Type);
+    const unsigned row = blockIdx.x * 4 + threadIdx.x / 32;
+    const unsigned slot = blockIdx.y, lane = threadIdx.x % 32;
+    const unsigned expert = ids[slot];
+    float x = 0, y = 0;
+    if (expert < 256) {
+        const unsigned base = (expert * 512 + row) * 8 * bytes;
+        #pragma unroll 2
+        for (unsigned b = 0; b < 8; ++b) {
+            const unsigned off = base + b * bytes;
+            const auto g = iq_coefficients<Type, true>(*tables, gate + off, lane / 4, lane % 4);
+            const auto u = iq_coefficients<Type, true>(*tables, up + off, lane / 4, lane % 4);
+            const auto *v = reinterpret_cast<const float4 *>(input + b * 256 + lane * 8);
+            const float4 lo = v[0], hi = v[1];
+            const float values[] = {lo.x, lo.y, lo.z, lo.w, hi.x, hi.y, hi.z, hi.w};
+            #pragma unroll
+            for (unsigned half = 0; half < 2; ++half) {
+                const unsigned a = qwen4_signed_grid(unsigned(g.grid >> (32 * half)), g.signs >> (4 * half));
+                const unsigned h = qwen4_signed_grid(unsigned(u.grid >> (32 * half)), u.signs >> (4 * half));
+                #pragma unroll
+                for (unsigned j = 0; j < 4; ++j) {
+                    const float z = values[half * 4 + j];
+                    x = fmaf(g.scale * float(int8_t(a >> (8 * j))), z, x);
+                    y = fmaf(u.scale * float(int8_t(h >> (8 * j))), z, y);
+                }
+            }
+        }
+        for (int step = 16; step; step >>= 1) {
+            x += __shfl_down_sync(0xffffffff, x, step);
+            y += __shfl_down_sync(0xffffffff, y, step);
+        }
+    }
+    if (!lane) activated[slot * 512 + row] = (x / (1.0f + expf(-x))) * y;
 }
 
 template<unsigned type>
@@ -175,7 +236,7 @@ __global__ void iq_moe_down_eight(
     float value = 0.0f;
     if (expert < experts) {
         const size_t offset = (size_t(expert) * rows + row) * row_bytes;
-        value = iq_row_dot<type>(*tables, down + offset,
+        value = iq_row_dot<type, true>(*tables, down + offset,
             activated + size_t(slot) * columns, columns);
     }
     if (threadIdx.x % iq_warp_size == 0) {
@@ -262,7 +323,21 @@ extern "C" int rbitnet_cuda_iquant_grouped_moe(
         || !valid_iq_bank(d, c.ffn, c.embd, c.experts)) return 1;
 
     const auto cuda_stream = static_cast<cudaStream_t>(stream);
-    if (g.type == u.type) {
+    if (g.type == u.type && c.embd == 2048 && c.ffn == 512 && c.experts == 256 && c.used == 8
+        && ((reinterpret_cast<uintptr_t>(g.weights) | reinterpret_cast<uintptr_t>(u.weights)) & 1u) == 0) {
+#define RBITNET_IQ_PAIR(id) \
+        case id: iq_moe_pair_2048<id><<<dim3(128, 8), 128, 0, cuda_stream>>>( \
+            tables, static_cast<const uint8_t *>(g.weights), static_cast<const uint8_t *>(u.weights), \
+            expert_indices, input, gate); break
+        switch (g.type) {
+            RBITNET_IQ_PAIR(16);
+            RBITNET_IQ_PAIR(17);
+            RBITNET_IQ_PAIR(18);
+            RBITNET_IQ_PAIR(22);
+            default: return 1;
+        }
+#undef RBITNET_IQ_PAIR
+    } else if (g.type == u.type) {
         constexpr unsigned rows_per_block = iq_threads / iq_warp_size;
         const dim3 grid((c.ffn + rows_per_block - 1) / rows_per_block, c.used);
 #define RBITNET_IQ_MOE_GATE_UP(id) \
