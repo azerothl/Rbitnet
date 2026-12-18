@@ -2,6 +2,64 @@
 #include "rbitnet_cuda_qwen4_delta.h"
 
 namespace {
+// Adjacent value rows share the same query, key, decay and beta. Keep
+// both states in registers and preserve the original 32-lane dot tree.
+__global__ void qwen4_delta_pair(float *state, const float *qkv, const float *gates,
+    unsigned num_k, unsigned num_v, float *out, unsigned count) {
+    constexpr unsigned head = 128;
+    const unsigned row = (blockIdx.x * blockDim.x + threadIdx.x) / 32 * 2;
+    const unsigned lane = threadIdx.x % 32;
+    const unsigned vh = row / head, kh = vh % num_k;
+    const unsigned values = num_v * head, keys = num_k * head;
+    float cells[2][4];
+    #pragma unroll
+    for (unsigned r = 0; r < 2; ++r) {
+        #pragma unroll
+        for (unsigned j = 0; j < 4; ++j)
+            cells[r][j] = state[size_t(row + r) * head + lane + j * 32];
+    }
+    #pragma unroll 2
+    for (unsigned t = 0; t < count; ++t) {
+        const float *current = qkv + size_t(t) * (2 * keys + values);
+        const float *gate = gates + size_t(t) * 2 * num_v + vh;
+        const float b = gate[0], decay = gate[num_v];
+        float k[4], q[4], dot[2]{}, output[2]{};
+        #pragma unroll
+        for (unsigned j = 0; j < 4; ++j) {
+            const unsigned col = kh * head + lane + j * 32;
+            q[j] = current[col];
+            k[j] = current[keys + col];
+            #pragma unroll
+            for (unsigned r = 0; r < 2; ++r) {
+                cells[r][j] = __fmul_rn(cells[r][j], decay);
+                dot[r] = fmaf(cells[r][j], k[j], dot[r]);
+            }
+        }
+        #pragma unroll
+        for (unsigned r = 0; r < 2; ++r) {
+            #pragma unroll
+            for (int step = 16; step; step /= 2)
+                dot[r] += __shfl_xor_sync(0xffffffff, dot[r], step);
+            const float delta = (current[2 * keys + row + r] - dot[r]) * b;
+            #pragma unroll
+            for (unsigned j = 0; j < 4; ++j) {
+                cells[r][j] = __fadd_rn(cells[r][j], __fmul_rn(k[j], delta));
+                output[r] = fmaf(cells[r][j], q[j], output[r]);
+            }
+            #pragma unroll
+            for (int step = 16; step; step /= 2)
+                output[r] += __shfl_down_sync(0xffffffff, output[r], step);
+            if (!lane) out[size_t(t) * values + row + r] = output[r] / sqrtf(float(head));
+        }
+    }
+    #pragma unroll
+    for (unsigned r = 0; r < 2; ++r) {
+        #pragma unroll
+        for (unsigned j = 0; j < 4; ++j)
+            state[size_t(row + r) * head + lane + j * 32] = cells[r][j];
+    }
+}
+
 constexpr unsigned qwen4_resident_tokens = 512;
 
 // The packed projection is private scratch. All value rows of a head
@@ -180,12 +238,12 @@ struct ResidentQwen4Delta {
             recurrent + state_len(), constants, cfg.conv, channels, activated, count, mixed_stride);
         qwen_l2<<<dim3(2 * cfg.num_k, count), 128, 0, launch_stream>>>(
             activated, cfg.head, cfg.epsilon, channels);
-        // One warp owns a value row and preserves the scalar recurrence order.
+        // Head 128 has an exact multiple of eight rows per CTA.
         if (cfg.head == 128 && count >= 16) {
             qwen4_prepare_delta<<<(cfg.num_v * count + 127) / 128, 128, 0, launch_stream>>>(
                 beta, dt, a, cfg.num_v, count);
-            qwen_delta_block<true, 128, true><<<(values + 3) / 4, 128, 0, launch_stream>>>(recurrent, activated,
-                beta + cfg.num_v, beta, dt, a, cfg.head, cfg.num_k, cfg.num_v, attention, count);
+            qwen4_delta_pair<<<values / 8, 128, 0, launch_stream>>>(recurrent, activated,
+                beta, cfg.num_k, cfg.num_v, attention, count);
         } else
             qwen_delta_block<true><<<(values + 3) / 4, 128, 0, launch_stream>>>(recurrent, activated,
                 beta + cfg.num_v, beta, dt, a, cfg.head, cfg.num_k, cfg.num_v, attention, count);

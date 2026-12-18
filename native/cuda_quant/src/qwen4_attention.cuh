@@ -138,7 +138,7 @@ struct ResidentQwen4Attention {
         }
         if (dense < count) {
             const size_t offset = size_t(dense) * qs;
-            launch_split_attention(kv, cache_v, q + offset, dense ? tile_position : device_position,
+            launch_split_attention<true>(kv, cache_v, q + offset, dense ? tile_position : device_position,
                 cfg.kv_heads, cfg.heads, cfg.head_dim, 0, cfg.scale, length, count - dense,
                 v + size_t(ks) * count, work + offset, launch_stream);
         }

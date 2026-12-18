@@ -90,18 +90,36 @@ void launch_qwen4_dense_mma(QuantKind kind, const uint8_t *weights, size_t strid
     const unsigned n = qwen4_padded_tokens(tokens);
     const dim3 pack(cols / 128, n), grid((rows + 63) / 64, n / qwen4_mma_tile);
     float *dest = n == tokens ? out : qwen4_dense_storage + n * (qwen4_dense_cols / 32 * 20);
+    // Amortize each decoded K block across 64 inputs when enough row
+    // tiles remain to occupy the GPU. Keep the existing padding contract.
+    const bool wide = Passes == 1 && n >= 256 && n % 64 == 0 && rows >= 1024;
+    const bool medium = Passes == 1 && n >= 128 && n % 32 == 0;
     if (kind == QuantKind::Q6_K) {
         auto *q = reinterpret_cast<Q6Q8ActivationGroup *>(qwen4_dense_storage);
         qwen4_pack_dense<16, Passes><<<pack, 128, 0, stream>>>(input, q, cols / 16, tokens, n);
-        llama_q6k_mmq_fp32<16, Passes, 1><<<grid, 128, 0, stream>>>(
-            weights, stride, q, cols / 16, rows, n, dest);
+        if (wide)
+            llama_q6k_mmq_fp32<64, Passes, 1><<<dim3(grid.x, n / 64), 128, 0, stream>>>(
+                weights, stride, q, cols / 16, rows, n, dest);
+        else if (medium)
+            llama_q6k_mmq_fp32<32, Passes, 1><<<dim3(grid.x, n / 32), 128, 0, stream>>>(
+                weights, stride, q, cols / 16, rows, n, dest);
+        else
+            llama_q6k_mmq_fp32<16, Passes, 1><<<grid, 128, 0, stream>>>(
+                weights, stride, q, cols / 16, rows, n, dest);
     } else {
         auto *q = reinterpret_cast<Q8ActivationGroup *>(qwen4_dense_storage);
         qwen4_pack_dense<32, Passes><<<pack, 128, 0, stream>>>(input, q, cols / 32, tokens, n);
-        if (kind == QuantKind::Q4_K)
-            llama_q4k_mmq_fp32<16, Passes><<<grid, 128, 0, stream>>>(
-                weights, stride, q, cols / 32, rows, n, dest);
-        else {
+        if (kind == QuantKind::Q4_K) {
+            if (wide)
+                llama_q4k_mmq_fp32<64, Passes><<<dim3(grid.x, n / 64), 128, 0, stream>>>(
+                    weights, stride, q, cols / 32, rows, n, dest);
+            else if (medium)
+                llama_q4k_mmq_fp32<32, Passes><<<dim3(grid.x, n / 32), 128, 0, stream>>>(
+                    weights, stride, q, cols / 32, rows, n, dest);
+            else
+                llama_q4k_mmq_fp32<16, Passes><<<grid, 128, 0, stream>>>(
+                    weights, stride, q, cols / 32, rows, n, dest);
+        } else {
             // Narrow hyperconnection matrices have very few row tiles.
             const unsigned warps = rows <= 512 ? 1 : 4;
             const dim3 blocks((rows + warps * 16 - 1) / (warps * 16), grid.y);

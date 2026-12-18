@@ -10,8 +10,10 @@ bool split_attention_enabled() {
     const char *flag=std::getenv("RBITNET_CUDA_SPLIT_KV");
     return flag && flag[0]=='1' && flag[1]=='\0';
 }
+template<unsigned Head = 0>
 __global__ void attention_partials(const float *k,const float *v,const float *q,const unsigned *position,
-    unsigned kv_heads,unsigned heads,unsigned dim,unsigned window,float scale,unsigned parts,float *scratch) {
+    unsigned kv_heads,unsigned heads,unsigned runtime_dim,unsigned window,float scale,unsigned parts,float *scratch) {
+    const unsigned dim = Head ? Head : runtime_dim;
     __shared__ float scores[attention_tile],reductions[4];
     unsigned tid=threadIdx.x,lane=tid&31,warp=tid/32,head=blockIdx.x,part=blockIdx.y,token=blockIdx.z;
     unsigned seq=*position+token+1,first=window && seq>window?seq-window:0;
@@ -22,9 +24,20 @@ __global__ void attention_partials(const float *k,const float *v,const float *q,
     const bool dim128=dim==128;
     float q0=0,q1=0,q2=0,q3=0;
     if(dim128) {q0=q[lane];q1=q[lane+32];q2=q[lane+64];q3=q[lane+96];}
+    // Qwen4 reuses eight query values per lane across the whole KV tile.
+    float query[8];
+    if constexpr (Head == 256) {
+        #pragma unroll
+        for (unsigned j = 0; j < 8; ++j) query[j] = q[lane + 32 * j];
+    }
+    #pragma unroll (Head == 256 ? 2 : 1)
     for(unsigned p=begin+warp;p<end;p+=4) {
         float dot=0;
-        if(dim128) {
+        if constexpr (Head == 256) {
+            const float *kp = k + (size_t(p) * kv_heads + kh) * Head + lane;
+            #pragma unroll
+            for (unsigned j = 0; j < 8; ++j) dot = fmaf(query[j], kp[32 * j], dot);
+        } else if(dim128) {
             const float *kp=k+size_t(p)*kv_heads*dim+kh*dim+lane;
             float k0=kp[0],k1=kp[32],k2=kp[64],k3=kp[96];
             dot=fmaf(q0,k0,dot);dot=fmaf(q1,k1,dot);dot=fmaf(q2,k2,dot);dot=fmaf(q3,k3,dot);
@@ -46,6 +59,7 @@ __global__ void attention_partials(const float *k,const float *v,const float *q,
     __syncthreads();sum=reductions[0]+reductions[1]+reductions[2]+reductions[3];
     if(!tid) {out[0]=maximum;out[1]=sum;}
     const unsigned stride=kv_heads*dim;
+    #pragma unroll (Head == 256 ? 2 : 1)
     for(unsigned i=tid;i<dim;i+=128) {
         float value=0;
         const float *vp=v+size_t(begin)*stride+kh*dim+i;
@@ -86,11 +100,15 @@ __global__ void attention_merge(const float *scratch,unsigned heads,unsigned dim
         y[i]=value;
     }
 }
+template<bool Specialize256 = false>
 void launch_split_attention(const float *k,const float *v,const float *q,const unsigned *position,
     unsigned kv_heads,unsigned heads,unsigned dim,unsigned window,float scale,unsigned capacity,
     unsigned count,float *scratch,float *out,cudaStream_t stream,const float *sinks=nullptr) {
     unsigned parts=(capacity+attention_tile-1)/attention_tile;
-    attention_partials<<<dim3(heads,parts,count),128,0,stream>>>(k,v,q,position,kv_heads,heads,dim,window,scale,parts,scratch);
+    if (Specialize256 && dim == 256 && count >= 16)
+        attention_partials<256><<<dim3(heads,parts,count),128,0,stream>>>(k,v,q,position,kv_heads,heads,dim,window,scale,parts,scratch);
+    else
+        attention_partials<<<dim3(heads,parts,count),128,0,stream>>>(k,v,q,position,kv_heads,heads,dim,window,scale,parts,scratch);
     attention_merge<<<dim3(heads,count),128,parts*sizeof(float),stream>>>(scratch,heads,dim,parts,out,sinks);
 }
 bool gqa_grow(float *&ptr,size_t &cap,size_t n) {
