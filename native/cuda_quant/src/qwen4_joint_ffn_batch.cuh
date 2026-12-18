@@ -25,6 +25,7 @@ struct JointBatchWorkspace {
 }
 
 #include "qwen4_joint_ffn_grouped.cuh"
+#include "qwen4_mmq.cuh"
 
 namespace {
 __global__ void qwen4_batch_router(
@@ -189,9 +190,18 @@ bool enqueue_qwen4_joint_batch(const RbitnetQwen4FfnDescriptor &descriptor,
         joint_batch_slots, tokens);
     const auto *routed_gate = static_cast<const uint8_t *>(m[2].weights);
     const auto *routed_up = static_cast<const uint8_t *>(m[3].weights);
+    auto *q8 = qwen4_use_q8(c, grouped) ? reinterpret_cast<Qwen4Q8Block *>(
+        scratch + stride * tokens + qwen4_grouped_schedule_cells(tokens)) : nullptr;
+    const auto *wide = reinterpret_cast<const Qwen4WideExpertTile *>(tiles);
+    const bool gate_q8 = q8 && qwen4_q8_mode() != Qwen4Q8Mode::Down;
+    const bool down_q8 = q8 && qwen4_q8_mode() != Qwen4Q8Mode::Gate;
+    if (gate_q8) qwen4_pack_q8<true><<<tokens * 8, 256, 0, stream>>>(inputs, workspace, q8);
 #define RBITNET_QWEN4_BATCH_GATE_UP(id) \
     case id: \
-        if (grouped.gate) { \
+        if (gate_q8) { \
+            qwen4_mmq<id, true><<<1024, 128, 0, stream>>>( \
+                descriptor.codebooks, routed_gate, routed_up, q8, workspace, tile_count, wide); \
+        } else if (grouped.gate) { \
             launch_qwen4_grouped_gate_up<id>(grouped, qwen4_grouped_grid_blocks(c.routed_hidden, tokens), \
                 stream, descriptor.codebooks, routed_gate, routed_up, m[2].row_bytes, c.width, \
                 c.routed_hidden, inputs, workspace, tile_count, tiles); \
@@ -216,9 +226,13 @@ bool enqueue_qwen4_joint_batch(const RbitnetQwen4FfnDescriptor &descriptor,
         const char *warps = std::getenv("RBITNET_QWEN4_CUDA_GROUPED_DOWN_WARPS");
         return warps ? std::strcmp(warps, "4") == 0 : qwen4_configured_grouped_mode().automatic;
     }();
+    if (down_q8) qwen4_pack_q8<false><<<tokens * 16, 256, 0, stream>>>(inputs, workspace, q8);
 #define RBITNET_QWEN4_BATCH_DOWN(id) \
     case id: \
-        if (grouped.down && narrow_down) { \
+        if (down_q8) { \
+            qwen4_mmq<id, false><<<1024, 128, 0, stream>>>( \
+                descriptor.codebooks, routed_down, nullptr, q8, workspace, tile_count, wide); \
+        } else if (grouped.down && narrow_down) { \
             launch_qwen4_grouped_down<id, 4>(grouped, qwen4_grouped_grid_blocks(c.width, tokens), \
                 stream, descriptor.codebooks, routed_down, m[4].row_bytes, c.width, c.routed_hidden, \
                 workspace, tile_count, tiles); \

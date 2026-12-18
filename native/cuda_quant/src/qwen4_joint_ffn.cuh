@@ -224,7 +224,8 @@ bool plan_joint_ffn_chunk(const RbitnetQwen4FfnDescriptor &descriptor, unsigned 
         const size_t cells = plan.intermediate_cells + layout.total_cells - layout.projection_cells;
         plan.workspace_stride = (cells + 3) & ~size_t(3);
         const size_t schedule = grouped.tile ? qwen4_grouped_schedule_cells(tokens) : 0;
-        plan.workspace_bytes = (plan.workspace_stride * tokens + schedule) * sizeof(float);
+        plan.workspace_bytes = (plan.workspace_stride * tokens + schedule
+            + qwen4_q8_cells(c, grouped, tokens)) * sizeof(float);
     }
     return true;
 }

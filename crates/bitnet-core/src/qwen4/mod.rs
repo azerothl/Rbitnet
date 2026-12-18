@@ -743,6 +743,11 @@ fn qwen4_prefill_digest() -> Result<()> {
         LoadedPromptTokenizer::from_path_for_gguf(&resolve_tokenizer_path(path)?, &archive)?;
     let model = Model::load(path, archive, BackendKind::Hybrid)?;
     let mut hash = Sha256::new();
+    use std::io::Write;
+    let mut dump = std::env::var_os("RBITNET_TEST_QWEN4_DUMP")
+        .map(std::fs::File::create)
+        .transpose()?
+        .map(std::io::BufWriter::new);
     let mut positions = 0;
     for prompt in [
         "Write a Python module to track books, loans and overdue fees. Explain all invariants. ",
@@ -760,10 +765,16 @@ fn qwen4_prefill_digest() -> Result<()> {
                 assert!(!logits.is_empty() && logits.iter().all(|x| x.is_finite()));
                 for x in &logits {
                     hash.update(x.to_le_bytes());
+                    if let Some(writer) = &mut dump {
+                        writer.write_all(&x.to_le_bytes())?;
+                    }
                 }
                 positions += 1;
             }
         }
+    }
+    if let Some(writer) = dump.as_mut() {
+        writer.flush()?;
     }
     let digest = format!("{:x}", hash.finalize());
     eprintln!("QWEN4_LOGITS positions={positions} sha256={digest}");

@@ -43,6 +43,8 @@ Qwen4-35B-A3B automatically groups routed expert assignments in eligible prompt 
 
 Set `RBITNET_QWEN4_CUDA_GROUPED_EXPERTS=0` to restore the previous defaults, including the previous chunk size. Explicit `=1` retains manual tuning with four-token tiles and the original chunk size unless overridden. Use `RBITNET_QWEN4_CUDA_GROUPED_EXPERT_TILE=2|4|8`, `RBITNET_QWEN4_CUDA_DENSE_TOKEN_TILE=4|8` and `RBITNET_QWEN4_CUDA_GROUPED_DOWN_WARPS=4|8` to choose individual settings. Use `RBITNET_QWEN4_CUDA_GROUPED_EXPERT_STAGE=gate` or `down` to isolate either routed projection stage. Restart the server after changing these variables.
 
+Experimental Q8 activations for grouped routed experts are opt-in. Set `RBITNET_QWEN4_CUDA_MMQ=1` for both projections, `gate` for gate/up only or `down` for down only. Leave other grouped settings unset, then restart. The default (`0`) keeps FP32 activations. Generated text can change. See the [IQ × Q8 benchmark and numerical checks](../../docs/benchmarks/2026-12-18-qwen4-mmq/README.md).
+
 See the [Qwen4 prefill measurements](../../docs/benchmarks/2026-12-18-qwen4-prefill/README.md) for the corresponding v0.3.1 settings and a full-vocabulary comparison.
 
 Rust serializes only cold runtime loading and completes lazy driver initialization with `cudaFree(nullptr)` before returning a runtime. Per-model metrics/buffers stay independent and inference is not serialized by this lock. Hardware regression tests include eight simultaneous runtime loaders/uploads and parallel resident graph tests.
