@@ -17,6 +17,12 @@ typedef struct {
     uint8_t signs[128];
 } RbitnetIqCodebooks;
 
+// Prepare a Qwen4 MMA dictionary in caller-owned, aligned device storage
+// (240 KiB). Call with null storage to unbind after completion and before
+// releasing either buffer. Existing codebooks and GGUF bytes stay unchanged.
+RBITNET_CUDA_API int rbitnet_cuda_qwen4_pack_iq_v1(
+    const RbitnetIqCodebooks *tables, void *storage, size_t bytes);
+
 // All buffers are device pointers. The call enqueues on stream without synchronizing.
 // Packed weights have shape [experts, rows, columns], with contiguous GGML rows.
 // Activations are 16-byte aligned, shared when input_stride is zero, and per-slot when it is columns.

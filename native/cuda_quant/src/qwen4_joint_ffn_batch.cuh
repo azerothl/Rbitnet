@@ -244,6 +244,14 @@ bool enqueue_qwen4_joint_batch(const RbitnetQwen4FfnDescriptor &descriptor,
         return v && !std::strcmp(v, "1");
     }();
     const bool expert_mma = use_q8 && request_mma && tf32_prefill_supported();
+    const auto *lut = expert_mma && qwen4_q8_mode() == Qwen4Q8Mode::Both
+        ? qwen4_lookup_iq(descriptor.codebooks) : nullptr;
+    static const bool wide_mma = [] {
+        const auto *v = std::getenv("RBITNET_QWEN4_CUDA_MMA_TILE");
+        return v && !std::strcmp(v, "16");
+    }();
+    const bool paired_mma = expert_mma && qwen4_q8_mode() == Qwen4Q8Mode::Both
+        && (wide_mma || lut);
     static const bool request_large = [] {
         const auto *v = std::getenv("RBITNET_QWEN4_CUDA_MMQ_TILE");
         return v && !std::strcmp(v, "16");
@@ -261,7 +269,7 @@ bool enqueue_qwen4_joint_batch(const RbitnetQwen4FfnDescriptor &descriptor,
         tile_count = reinterpret_cast<unsigned *>(scratch + stride * tokens);
         tiles = reinterpret_cast<Qwen4ExpertTile *>(tile_count + 1);
         qwen4_grouped_schedule<<<1, joint_threads, 0, stream>>>(
-            workspace, tokens, c.experts, large ? 16u : grouped.tile, tile_count, tiles);
+            workspace, tokens, c.experts, (large || paired_mma) ? 16u : grouped.tile, tile_count, tiles);
     }
 
     const dim3 gate_grid((c.routed_hidden + joint_batch_slots - 1) / joint_batch_slots,
@@ -283,7 +291,15 @@ bool enqueue_qwen4_joint_batch(const RbitnetQwen4FfnDescriptor &descriptor,
     }
 #define RBITNET_QWEN4_BATCH_GATE_UP(id) \
     case id: \
-        if (gate_q8 && expert_mma) { \
+        if (gate_q8 && lut) { \
+            qwen4_expert_mma<id, true, true><<<1024, 128, 0, stream>>>( \
+                descriptor.codebooks, routed_gate, routed_up, q8, workspace, tile_count, \
+                reinterpret_cast<const Qwen4MmqTile *>(tiles), lut); \
+        } else if (paired_mma) { \
+            qwen4_expert_mma<id, true><<<1024, 128, 0, stream>>>( \
+                descriptor.codebooks, routed_gate, routed_up, q8, workspace, tile_count, \
+                reinterpret_cast<const Qwen4MmqTile *>(tiles)); \
+        } else if (gate_q8 && expert_mma) { \
             qwen4_expert_mma<id, true><<<1024, 128, 0, stream>>>( \
                 descriptor.codebooks, routed_gate, routed_up, q8, workspace, tile_count, wide); \
         } else if (large) { \
@@ -331,7 +347,15 @@ bool enqueue_qwen4_joint_batch(const RbitnetQwen4FfnDescriptor &descriptor,
     }
 #define RBITNET_QWEN4_BATCH_DOWN(id) \
     case id: \
-        if (down_q8 && expert_mma) { \
+        if (down_q8 && lut) { \
+            qwen4_expert_mma<id, false, true><<<1024, 128, 0, stream>>>( \
+                descriptor.codebooks, routed_down, nullptr, q8, workspace, tile_count, \
+                reinterpret_cast<const Qwen4MmqTile *>(tiles), lut); \
+        } else if (paired_mma) { \
+            qwen4_expert_mma<id, false><<<1024, 128, 0, stream>>>( \
+                descriptor.codebooks, routed_down, nullptr, q8, workspace, tile_count, \
+                reinterpret_cast<const Qwen4MmqTile *>(tiles)); \
+        } else if (down_q8 && expert_mma) { \
             qwen4_expert_mma<id, false><<<1024, 128, 0, stream>>>( \
                 descriptor.codebooks, routed_down, nullptr, q8, workspace, tile_count, wide); \
         } else if (shared_mmq) { \

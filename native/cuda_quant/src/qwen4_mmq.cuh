@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Experimental IQ x symmetric Q8 matrix product for routed Qwen4 prefill.
 // One warp computes one output row across an expert's token tile.
+#include <mutex>
+
 namespace {
 struct Qwen4Q8Block {
     int packed[8];
@@ -252,35 +254,150 @@ __global__ void __launch_bounds__(128, (Capacity == 16 ? 3 : 5)) qwen4_mmq(const
     }
 }
 
+// Each codebook word represents four adjacent INT8 weights in MMA operand
+// order. Precompute every sign nibble once, keeping the original GGUF indices.
+struct Qwen4SignedIQ {
+    int words[3840][16];
+};
+static_assert(sizeof(Qwen4SignedIQ) == 240 * 1024);
+
+__global__ void qwen4_prepare_iq(const RbitnetIqCodebooks *tables, Qwen4SignedIQ *out) {
+    const unsigned i = blockIdx.x * blockDim.x + threadIdx.x;
+    const unsigned word = i / 16;
+    const unsigned grid = word / 2;
+    const unsigned shift = 32 * (word % 2);
+    const unsigned value = grid < 256 ? unsigned(tables->iq2_xxs[grid] >> shift)
+        : grid < 768 ? unsigned(tables->iq2_xs[grid - 256] >> shift)
+        : grid < 1792 ? unsigned(tables->iq2_s[grid - 768] >> shift)
+        : tables->iq3_xxs[word - 3584];
+    out->words[word][i % 16] = qwen4_signed_grid(value, i % 16);
+}
+
+// Keep the public GGUF codebook ABI unchanged. A runtime unregisters before
+// releasing its device buffers. An unregistered caller uses the original MMA.
+struct Qwen4IqBinding {
+    const RbitnetIqCodebooks *tables;
+    Qwen4SignedIQ *packed;
+};
+std::mutex qwen4_iq_lock;
+Qwen4IqBinding qwen4_iq_bindings[16]{};
+
+const Qwen4SignedIQ *qwen4_lookup_iq(const RbitnetIqCodebooks *tables) {
+    std::lock_guard<std::mutex> guard(qwen4_iq_lock);
+    for (auto &entry : qwen4_iq_bindings)
+        if (entry.tables == tables) return entry.packed;
+    return nullptr;
+}
+}
+
+extern "C" RBITNET_CUDA_API int rbitnet_cuda_qwen4_pack_iq_v1(
+    const RbitnetIqCodebooks *tables, void *storage, size_t bytes) {
+    if (!tables) return 1;
+    std::lock_guard<std::mutex> guard(qwen4_iq_lock);
+    if (!storage) {
+        for (auto &entry : qwen4_iq_bindings)
+            if (entry.tables == tables) entry = {};
+        return 0;
+    }
+    if (!tf32_prefill_supported() || bytes != sizeof(Qwen4SignedIQ)) return 1;
+    auto *packed = static_cast<Qwen4SignedIQ *>(storage);
+    for (auto &entry : qwen4_iq_bindings) {
+        if (entry.tables) continue;
+        qwen4_prepare_iq<<<240, 256>>>(tables, packed);
+        if (cudaGetLastError() != cudaSuccess || cudaStreamSynchronize(nullptr) != cudaSuccess)
+            return 2;
+        entry = {tables, packed};
+        return 0;
+    }
+    return 1;
+}
+
+namespace {
+struct Qwen4MmaWord { int value; float scale; };
+
+template<unsigned Type>
+__device__ __forceinline__ Qwen4MmaWord qwen4_packed_word(
+    const RbitnetIqCodebooks &tables, const Qwen4SignedIQ &packed,
+    const uint8_t *block, unsigned k, unsigned sub) {
+    const unsigned group = k / 2, index = k * 2 + sub / 2, half = sub % 2;
+    unsigned word, signs, scale;
+    if constexpr (Type == 16 || Type == 18) {
+        const auto *aux = block + (Type == 16 ? 6 + group * 8 : 66 + group * 4);
+        const unsigned bits = iq_halfword<true>(aux) | (unsigned(iq_halfword<true>(aux + 2)) << 16);
+        scale = bits >> 28;
+        signs = tables.signs[(bits >> (7 * (index % 4))) & 127];
+        if constexpr (Type == 16)
+            word = 2 * block[2 + group * 8 + index % 4] + half;
+        else
+            word = 3584 + block[2 + 2 * index + half];
+    } else if constexpr (Type == 17) {
+        const unsigned v = iq_halfword<true>(block + 2 + 2 * index);
+        word = 512 + 2 * (v & 511) + half;
+        signs = tables.signs[v >> 9];
+        scale = (block[66 + group] >> (4 * (k % 2))) & 15;
+    } else {
+        static_assert(Type == 22);
+        const unsigned high = (block[66 + group] >> (2 * (index % 4))) & 3;
+        word = 1536 + 2 * (block[2 + index] + high * 256) + half;
+        signs = block[34 + index];
+        scale = (block[74 + group] >> (4 * (k % 2))) & 15;
+    }
+    const float d = fp16_bits_to_f32(iq_halfword<true>(block));
+    return {packed.words[word][(signs >> (4 * half)) & 15],
+        d * (0.5f + float(scale)) * (Type == 18 ? 0.5f : 0.25f)};
+}
+
 // The IQ2_XS and IQ2_S sub-scale can change every 16 columns.
 // Each four-lane group supplies one row fragment of 16 signed bytes.
-template<unsigned Type>
+template<unsigned Type, bool Prepack, unsigned Groups>
 __device__ __forceinline__ void qwen4_iq_mma_step(const RbitnetIqCodebooks &tables,
-    const uint8_t *w, size_t stride, unsigned k, int x, float d0, float d1, float (&sum)[4]) {
+    const Qwen4SignedIQ *lut,
+    const uint8_t *w, size_t stride, unsigned k,
+    const int *xs, const float *scales0, const float *scales1, float *sums) {
 #if __CUDA_ARCH__ >= 800
     const unsigned sub = threadIdx.x % 4;
-    const unsigned group = k / 2, index = 2 * (k % 2) + sub / 2;
-    const auto a = iq_coefficients<Type>(tables, w, group, index);
-    const auto b = iq_coefficients<Type>(tables, w + 8 * stride, group, index);
-    const unsigned shift = 32 * (sub % 2);
-    const int lo = qwen4_signed_grid(unsigned(a.grid >> shift), a.signs >> (shift / 8));
-    const int hi = qwen4_signed_grid(unsigned(b.grid >> shift), b.signs >> (shift / 8));
-    int dot[4];
-    asm("mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32 "
-        "{%0,%1,%2,%3},{%4,%5},{%6},{0,0,0,0};"
-        : "=r"(dot[0]), "=r"(dot[1]), "=r"(dot[2]), "=r"(dot[3])
-        : "r"(lo), "r"(hi), "r"(x));
-    sum[0] = fmaf(float(dot[0]), a.scale * d0, sum[0]);
-    sum[1] = fmaf(float(dot[1]), a.scale * d1, sum[1]);
-    sum[2] = fmaf(float(dot[2]), b.scale * d0, sum[2]);
-    sum[3] = fmaf(float(dot[3]), b.scale * d1, sum[3]);
+    int lo, hi;
+    float da, db;
+    if constexpr (Prepack) {
+        const auto a = qwen4_packed_word<Type>(tables, *lut, w, k, sub);
+        const auto b = qwen4_packed_word<Type>(tables, *lut, w + 8 * stride, k, sub);
+        lo = a.value;
+        hi = b.value;
+        da = a.scale;
+        db = b.scale;
+    } else {
+        const unsigned group = k / 2, index = 2 * (k % 2) + sub / 2;
+        const auto a = iq_coefficients<Type>(tables, w, group, index);
+        const auto b = iq_coefficients<Type>(tables, w + 8 * stride, group, index);
+        const unsigned shift = 32 * (sub % 2);
+        lo = qwen4_signed_grid(unsigned(a.grid >> shift), a.signs >> (shift / 8));
+        hi = qwen4_signed_grid(unsigned(b.grid >> shift), b.signs >> (shift / 8));
+        da = a.scale;
+        db = b.scale;
+    }
+    // Two MMA instructions share the same signed operand pair.
+    #pragma unroll
+    for (unsigned n = 0; n < Groups; ++n) {
+        const int x = xs[n];
+        const float d0 = scales0[n], d1 = scales1[n];
+        float *sum = sums + n * 4;
+        int dot[4];
+        asm("mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32 "
+            "{%0,%1,%2,%3},{%4,%5},{%6},{0,0,0,0};"
+            : "=r"(dot[0]), "=r"(dot[1]), "=r"(dot[2]), "=r"(dot[3])
+            : "r"(lo), "r"(hi), "r"(x));
+        sum[0] = fmaf(float(dot[0]), da * d0, sum[0]);
+        sum[1] = fmaf(float(dot[1]), da * d1, sum[1]);
+        sum[2] = fmaf(float(dot[2]), db * d0, sum[2]);
+        sum[3] = fmaf(float(dot[3]), db * d1, sum[3]);
+    }
 #endif
 }
 
-template<unsigned Type, bool Gate>
+template<unsigned Type, bool Gate, bool Prepack = false, typename Tile>
 __global__ void qwen4_expert_mma(const RbitnetIqCodebooks *tables, const uint8_t *weights,
     const uint8_t *up, const Qwen4Q8Block *packed, JointBatchWorkspace ws,
-    const unsigned *count, const Qwen4WideExpertTile *tiles) {
+    const unsigned *count, const Tile *tiles, const Qwen4SignedIQ *lut = nullptr) {
 #if __CUDA_ARCH__ >= 800
     constexpr unsigned rows = Gate ? 512 : 2048, blocks = Gate ? 8 : 2;
     constexpr unsigned stride = blocks * iq_block_bytes(Type);
@@ -289,28 +406,33 @@ __global__ void qwen4_expert_mma(const RbitnetIqCodebooks *tables, const uint8_t
         const auto tile = tiles[work / (rows / 64)];
         const unsigned row = (work % (rows / 64)) * 64 + threadIdx.x / 32 * 16 + lane / 4;
         const size_t off = (size_t(tile.expert) * rows + row) * stride;
-        const unsigned col = tile.assignments[lane / 4] / (Gate ? 8 : 1);
-        const auto *q = packed + col * blocks * 8;
-        float g[4]{}, u[4]{};
+        constexpr unsigned groups = sizeof(tile.assignments) / sizeof(tile.assignments[0]) / 8;
+        float g[4 * groups]{}, u[4 * groups]{};
         for (unsigned block = 0; block < blocks; ++block) {
             const size_t offset = off + block * iq_block_bytes(Type);
             #pragma unroll 2
             for (unsigned k = 0; k < 16; ++k) {
-                const auto &v = q[block * 8 + k / 2];
-                const int x = v.packed[sub + 4 * (k % 2)];
-                const float d0 = __shfl_sync(0xffffffffu, v.scale, sub * 8);
-                const float d1 = __shfl_sync(0xffffffffu, v.scale, sub * 8 + 4);
-                qwen4_iq_mma_step<Type>(*tables, weights + offset, stride, k, x, d0, d1, g);
+                int x[groups];
+                float d0[groups], d1[groups];
+                #pragma unroll
+                for (unsigned n = 0; n < groups; ++n) {
+                    const unsigned col = tile.assignments[n * 8 + lane / 4] / (Gate ? 8 : 1);
+                    const auto &v = packed[(col * blocks + block) * 8 + k / 2];
+                    x[n] = v.packed[sub + 4 * (k % 2)];
+                    d0[n] = __shfl_sync(0xffffffffu, v.scale, sub * 8);
+                    d1[n] = __shfl_sync(0xffffffffu, v.scale, sub * 8 + 4);
+                }
+                qwen4_iq_mma_step<Type, Prepack, groups>(*tables, lut, weights + offset, stride, k, x, d0, d1, g);
                 if constexpr (Gate)
-                    qwen4_iq_mma_step<Type>(*tables, up + offset, stride, k, x, d0, d1, u);
+                    qwen4_iq_mma_step<Type, Prepack, groups>(*tables, lut, up + offset, stride, k, x, d0, d1, u);
             }
         }
         #pragma unroll
-        for (unsigned i = 0; i < 4; ++i) {
-            const unsigned j = sub * 2 + i % 2;
+        for (unsigned i = 0; i < 4 * groups; ++i) {
+            const unsigned j = (i / 4) * 8 + sub * 2 + i % 2;
             if (j >= tile.count) continue;
             const unsigned token = tile.assignments[j] / 8, slot = tile.assignments[j] % 8;
-            const unsigned r = row + 8 * (i / 2);
+            const unsigned r = row + 8 * ((i / 2) % 2);
             if constexpr (Gate)
                 ws.activation(token)[slot * 512 + r] = (g[i] / (1.f + expf(-g[i]))) * u[i];
             else

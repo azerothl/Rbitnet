@@ -145,7 +145,12 @@ struct JointExperts {
     shared: [CudaDeviceQuantMatrix; 3],
 }
 
+// The optional CUDA extension binds precomputed signed fragments to the
+// canonical device codebooks. Unbind before either allocation is freed.
+type PackIq = unsafe extern "C" fn(*const c_void, *mut c_void, usize) -> i32;
+
 pub(super) struct CudaExpertRuntime {
+    packed_iq: Option<(PackIq, CudaDeviceBuffer)>,
     device: Arc<CudaRuntime>,
     codebooks: CudaDeviceBuffer,
     gemv: GroupedGemv,
@@ -153,6 +158,14 @@ pub(super) struct CudaExpertRuntime {
     hidden: u32,
     selected: u32,
     scratch: Mutex<Scratch>,
+}
+
+impl Drop for CudaExpertRuntime {
+    fn drop(&mut self) {
+        if let Some((pack, _)) = &self.packed_iq {
+            unsafe { pack(self.codebooks.as_device_ptr(), null_mut(), 0) };
+        }
+    }
 }
 
 struct Scratch {
@@ -264,7 +277,32 @@ impl CudaExpertRuntime {
             fused = matches!(&exchange, Exchange::Fused { .. }),
             "Qwen4 CUDA routed experts initialized"
         );
+        let packed_iq = (|| {
+            if std::env::var("RBITNET_QWEN4_CUDA_IQ_PREPACK").as_deref() != Ok("1")
+                || std::env::var("RBITNET_QWEN4_CUDA_EXPERT_MMA").as_deref() != Ok("1")
+                || std::env::var("RBITNET_QWEN4_CUDA_MMQ").as_deref() != Ok("1")
+                || (width, hidden, selected) != (2048, 512, 8)
+            {
+                return None;
+            }
+            let pack = unsafe { *lib.get::<PackIq>(b"rbitnet_cuda_qwen4_pack_iq_v1 ").ok()? };
+            let buffer = device.upload_u8(&vec![0; 240 * 1024])?;
+            // Both buffers are runtime-owned. The initializer is synchronous.
+            let status = unsafe {
+                pack(
+                    codebooks.as_device_ptr(),
+                    buffer.as_device_ptr(),
+                    buffer.nbytes(),
+                )
+            };
+            if status != 0 {
+                return None;
+            }
+            tracing::info!(bytes = buffer.nbytes(), "Qwen4 signed IQ fragments ready");
+            Some((pack, buffer))
+        })();
         Ok(Some(Arc::new(Self {
+            packed_iq,
             device,
             codebooks,
             gemv: *gemv,
