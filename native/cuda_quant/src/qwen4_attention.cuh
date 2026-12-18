@@ -5,6 +5,7 @@
 
 namespace {
 struct ResidentQwen4Attention {
+    const uint64_t graph_id = ++qwen4_context_serial;
     RbitnetQwen4AttentionConfig cfg;
     RbitnetLlamaMatrix matrices[4];
     QuantKind kinds[4];

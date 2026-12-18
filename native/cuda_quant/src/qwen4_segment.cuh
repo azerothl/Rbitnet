@@ -187,6 +187,8 @@ int qwen4_segment(void *context, unsigned kind, const RbitnetQwen4HyperDescripto
 }
 }
 
+#include "qwen4_decode_graph.cuh"
+
 extern "C" {
 int rbitnet_cuda_qwen4_delta_segment(void *context, const RbitnetQwen4HyperDescriptor mixers[2],
     unsigned position, const float *residual, float *result) {
@@ -250,13 +252,25 @@ static int qwen4_layer_stack(const RbitnetQwen4StackLayer *layers, unsigned coun
         return 4;
     };
     if (!scratch.upload(residual, span, true, position, stream)) return fail();
-    for (unsigned i = 0; i < count; ++i) {
-        const auto &layer = layers[i];
-        if (!enqueue_qwen4_layer(layer.context, layer.kind, layer.mixers, &layer.experts,
-                scratch.joint, plans[i], scratch, position, stream)) return fail();
-    }
+    auto enqueue = [&]() {
+        for (unsigned i = 0; i < count; ++i) {
+            const auto &layer = layers[i];
+            if (!enqueue_qwen4_layer(layer.context, layer.kind, layer.mixers, &layer.experts,
+                    scratch.joint, plans[i], scratch, position, stream)) return false;
+        }
+        if (head) head_buffers.enqueue(*head, scratch.residual, stream);
+        return cudaGetLastError() == cudaSuccess;
+    };
+    static const bool graphs = [] {
+        const auto *v = std::getenv("RBITNET_QWEN4_CUDA_GRAPHS");
+        return v && !std::strcmp(v, "1");
+    }();
+    // Before the split-KV threshold dynamic shared memory changes every step.
+    if (graphs && head && position >= attention_tile) {
+        if (!qwen4_decode_graph(layers, count, position, scratch, *head, head_buffers,
+                stream, enqueue)) return fail();
+    } else if (!enqueue()) return fail();
     if (head) {
-        head_buffers.enqueue(*head, scratch.residual, stream);
         if (!head_buffers.download(*head, result, token, stream)) return fail();
     } else if (!scratch.download(span, stream)) {
         return fail();

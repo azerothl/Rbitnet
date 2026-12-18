@@ -1,0 +1,434 @@
+{
+  "rb_off_graph1_trace32": [
+    {
+      "n": 1024,
+      "generated": 258,
+      "pp_ms": 324.0,
+      "decode_ms": 2517.0,
+      "wall_ms": 2851.4948000083677,
+      "sha256": "3517e945c976d8415ba286097a48c7c499b51547969e86792458731a782758b9",
+      "vram_mib": 12698,
+      "base_mib": 1285
+    }
+  ],
+  "rb_on_graph1_trace32": [
+    {
+      "n": 1024,
+      "generated": 258,
+      "pp_ms": 315.0,
+      "decode_ms": 2163.0,
+      "wall_ms": 2486.966199998278,
+      "sha256": "3517e945c976d8415ba286097a48c7c499b51547969e86792458731a782758b9",
+      "vram_mib": 12702,
+      "base_mib": 1281
+    }
+  ],
+  "rb_off_graph1_short32": [
+    {
+      "n": 1024,
+      "generated": 64,
+      "pp_ms": 319.0,
+      "decode_ms": 577.0,
+      "wall_ms": 906.3005000061821,
+      "sha256": "09e8c8ed8b0efc000b58b76619df572acaead462bfe2d2f3c3b594aa1e19d808",
+      "vram_mib": 12681,
+      "base_mib": 1282
+    },
+    {
+      "n": 1024,
+      "generated": 64,
+      "pp_ms": 326.0,
+      "decode_ms": 596.0,
+      "wall_ms": 932.6776000089012,
+      "sha256": "09e8c8ed8b0efc000b58b76619df572acaead462bfe2d2f3c3b594aa1e19d808",
+      "vram_mib": 12671,
+      "base_mib": 1282
+    },
+    {
+      "n": 1024,
+      "generated": 64,
+      "pp_ms": 318.0,
+      "decode_ms": 585.0,
+      "wall_ms": 913.3554000000004,
+      "sha256": "09e8c8ed8b0efc000b58b76619df572acaead462bfe2d2f3c3b594aa1e19d808",
+      "vram_mib": 12672,
+      "base_mib": 1282
+    },
+    {
+      "n": 1024,
+      "generated": 64,
+      "pp_ms": 317.0,
+      "decode_ms": 591.0,
+      "wall_ms": 917.3051999969175,
+      "sha256": "09e8c8ed8b0efc000b58b76619df572acaead462bfe2d2f3c3b594aa1e19d808",
+      "vram_mib": 12703,
+      "base_mib": 1282
+    },
+    {
+      "n": 1024,
+      "generated": 64,
+      "pp_ms": 322.0,
+      "decode_ms": 596.0,
+      "wall_ms": 926.9686000043293,
+      "sha256": "09e8c8ed8b0efc000b58b76619df572acaead462bfe2d2f3c3b594aa1e19d808",
+      "vram_mib": 12703,
+      "base_mib": 1282
+    },
+    {
+      "n": 1024,
+      "generated": 64,
+      "pp_ms": 317.0,
+      "decode_ms": 580.0,
+      "wall_ms": 906.6337999975076,
+      "sha256": "09e8c8ed8b0efc000b58b76619df572acaead462bfe2d2f3c3b594aa1e19d808",
+      "vram_mib": 12703,
+      "base_mib": 1282
+    },
+    {
+      "n": 1024,
+      "generated": 64,
+      "pp_ms": 322.0,
+      "decode_ms": 607.0,
+      "wall_ms": 939.5990000048187,
+      "sha256": "09e8c8ed8b0efc000b58b76619df572acaead462bfe2d2f3c3b594aa1e19d808",
+      "vram_mib": 12703,
+      "base_mib": 1282
+    }
+  ],
+  "rb_on_graph1_short32": [
+    {
+      "n": 1024,
+      "generated": 64,
+      "pp_ms": 313.0,
+      "decode_ms": 453.0,
+      "wall_ms": 775.6641000014497,
+      "sha256": "09e8c8ed8b0efc000b58b76619df572acaead462bfe2d2f3c3b594aa1e19d808",
+      "vram_mib": 12677,
+      "base_mib": 1302
+    },
+    {
+      "n": 1024,
+      "generated": 64,
+      "pp_ms": 314.0,
+      "decode_ms": 455.0,
+      "wall_ms": 780.103400000371,
+      "sha256": "09e8c8ed8b0efc000b58b76619df572acaead462bfe2d2f3c3b594aa1e19d808",
+      "vram_mib": 12685,
+      "base_mib": 1302
+    },
+    {
+      "n": 1024,
+      "generated": 64,
+      "pp_ms": 324.0,
+      "decode_ms": 460.0,
+      "wall_ms": 795.0414999941131,
+      "sha256": "09e8c8ed8b0efc000b58b76619df572acaead462bfe2d2f3c3b594aa1e19d808",
+      "vram_mib": 12706,
+      "base_mib": 1302
+    },
+    {
+      "n": 1024,
+      "generated": 64,
+      "pp_ms": 318.0,
+      "decode_ms": 454.0,
+      "wall_ms": 782.6900999934878,
+      "sha256": "09e8c8ed8b0efc000b58b76619df572acaead462bfe2d2f3c3b594aa1e19d808",
+      "vram_mib": 12707,
+      "base_mib": 1302
+    },
+    {
+      "n": 1024,
+      "generated": 64,
+      "pp_ms": 317.0,
+      "decode_ms": 461.0,
+      "wall_ms": 788.0707000003895,
+      "sha256": "09e8c8ed8b0efc000b58b76619df572acaead462bfe2d2f3c3b594aa1e19d808",
+      "vram_mib": 12707,
+      "base_mib": 1302
+    },
+    {
+      "n": 1024,
+      "generated": 64,
+      "pp_ms": 317.0,
+      "decode_ms": 459.0,
+      "wall_ms": 785.5286999983946,
+      "sha256": "09e8c8ed8b0efc000b58b76619df572acaead462bfe2d2f3c3b594aa1e19d808",
+      "vram_mib": 12691,
+      "base_mib": 1302
+    },
+    {
+      "n": 1024,
+      "generated": 64,
+      "pp_ms": 317.0,
+      "decode_ms": 456.0,
+      "wall_ms": 782.3105999996187,
+      "sha256": "09e8c8ed8b0efc000b58b76619df572acaead462bfe2d2f3c3b594aa1e19d808",
+      "vram_mib": 12690,
+      "base_mib": 1302
+    }
+  ],
+  "llama_graphshort": [
+    {
+      "n": 1024,
+      "generated": 64,
+      "pp_ms": 236.693,
+      "decode_ms": 524.182,
+      "wall_ms": 764.3599000002723,
+      "sha256": "1df913695f2b7d0598902d39d296f0878194af4b33553fb3a5ec6ee3378eb5f7",
+      "vram_mib": 12498,
+      "base_mib": 1274
+    },
+    {
+      "n": 1024,
+      "generated": 64,
+      "pp_ms": 232.864,
+      "decode_ms": 516.641,
+      "wall_ms": 751.6865000070538,
+      "sha256": "1df913695f2b7d0598902d39d296f0878194af4b33553fb3a5ec6ee3378eb5f7",
+      "vram_mib": 12492,
+      "base_mib": 1274
+    },
+    {
+      "n": 1024,
+      "generated": 64,
+      "pp_ms": 231.959,
+      "decode_ms": 520.965,
+      "wall_ms": 755.3047000110382,
+      "sha256": "1df913695f2b7d0598902d39d296f0878194af4b33553fb3a5ec6ee3378eb5f7",
+      "vram_mib": 12497,
+      "base_mib": 1274
+    },
+    {
+      "n": 1024,
+      "generated": 64,
+      "pp_ms": 238.229,
+      "decode_ms": 528.608,
+      "wall_ms": 768.8909999997122,
+      "sha256": "1df913695f2b7d0598902d39d296f0878194af4b33553fb3a5ec6ee3378eb5f7",
+      "vram_mib": 12497,
+      "base_mib": 1274
+    },
+    {
+      "n": 1024,
+      "generated": 64,
+      "pp_ms": 234.538,
+      "decode_ms": 514.346,
+      "wall_ms": 751.5103000041563,
+      "sha256": "1df913695f2b7d0598902d39d296f0878194af4b33553fb3a5ec6ee3378eb5f7",
+      "vram_mib": 12496,
+      "base_mib": 1274
+    },
+    {
+      "n": 1024,
+      "generated": 64,
+      "pp_ms": 240.154,
+      "decode_ms": 522.853,
+      "wall_ms": 765.3314000053797,
+      "sha256": "1df913695f2b7d0598902d39d296f0878194af4b33553fb3a5ec6ee3378eb5f7",
+      "vram_mib": 12491,
+      "base_mib": 1274
+    },
+    {
+      "n": 1024,
+      "generated": 64,
+      "pp_ms": 243.883,
+      "decode_ms": 526.859,
+      "wall_ms": 772.9121000011219,
+      "sha256": "1df913695f2b7d0598902d39d296f0878194af4b33553fb3a5ec6ee3378eb5f7",
+      "vram_mib": 12496,
+      "base_mib": 1274
+    }
+  ],
+  "rb_off_graph1_long32": [
+    {
+      "n": 1024,
+      "generated": 128,
+      "pp_ms": 323.0,
+      "decode_ms": 1227.0,
+      "wall_ms": 1559.6973999927286,
+      "sha256": "496e728d2044a64e7c3621fa39ad60c253c0173c3fb2778e4d3be84574de3010",
+      "vram_mib": 12673,
+      "base_mib": 1270
+    },
+    {
+      "n": 1024,
+      "generated": 128,
+      "pp_ms": 319.0,
+      "decode_ms": 1215.0,
+      "wall_ms": 1543.7190000084229,
+      "sha256": "496e728d2044a64e7c3621fa39ad60c253c0173c3fb2778e4d3be84574de3010",
+      "vram_mib": 12673,
+      "base_mib": 1270
+    },
+    {
+      "n": 1024,
+      "generated": 128,
+      "pp_ms": 327.0,
+      "decode_ms": 1245.0,
+      "wall_ms": 1581.5924999915296,
+      "sha256": "496e728d2044a64e7c3621fa39ad60c253c0173c3fb2778e4d3be84574de3010",
+      "vram_mib": 12673,
+      "base_mib": 1270
+    }
+  ],
+  "rb_on_graph1_long32": [
+    {
+      "n": 1024,
+      "generated": 128,
+      "pp_ms": 315.0,
+      "decode_ms": 913.0,
+      "wall_ms": 1237.3415000038221,
+      "sha256": "496e728d2044a64e7c3621fa39ad60c253c0173c3fb2778e4d3be84574de3010",
+      "vram_mib": 12689,
+      "base_mib": 1272
+    },
+    {
+      "n": 1024,
+      "generated": 128,
+      "pp_ms": 317.0,
+      "decode_ms": 917.0,
+      "wall_ms": 1244.4076999963727,
+      "sha256": "496e728d2044a64e7c3621fa39ad60c253c0173c3fb2778e4d3be84574de3010",
+      "vram_mib": 12689,
+      "base_mib": 1272
+    },
+    {
+      "n": 1024,
+      "generated": 128,
+      "pp_ms": 314.0,
+      "decode_ms": 914.0,
+      "wall_ms": 1238.2918000075733,
+      "sha256": "496e728d2044a64e7c3621fa39ad60c253c0173c3fb2778e4d3be84574de3010",
+      "vram_mib": 12686,
+      "base_mib": 1272
+    }
+  ],
+  "llama_graphlong": [
+    {
+      "n": 1024,
+      "generated": 128,
+      "pp_ms": 252.098,
+      "decode_ms": 1036.173,
+      "wall_ms": 1290.421099998639,
+      "sha256": "f42a25befb6c6f063986a9c1b318a86f3a4459c50710e1eb3ea9ad3e94b6f324",
+      "vram_mib": 12497,
+      "base_mib": 1271
+    },
+    {
+      "n": 1024,
+      "generated": 128,
+      "pp_ms": 235.651,
+      "decode_ms": 1020.899,
+      "wall_ms": 1258.551000006264,
+      "sha256": "f42a25befb6c6f063986a9c1b318a86f3a4459c50710e1eb3ea9ad3e94b6f324",
+      "vram_mib": 12490,
+      "base_mib": 1271
+    },
+    {
+      "n": 1024,
+      "generated": 128,
+      "pp_ms": 267.502,
+      "decode_ms": 1027.904,
+      "wall_ms": 1297.5849000067683,
+      "sha256": "f42a25befb6c6f063986a9c1b318a86f3a4459c50710e1eb3ea9ad3e94b6f324",
+      "vram_mib": 12497,
+      "base_mib": 1271
+    }
+  ],
+  "rb_off_graph1_extended32": [
+    {
+      "n": 1024,
+      "generated": 320,
+      "pp_ms": 319.0,
+      "decode_ms": 2997.0,
+      "wall_ms": 3324.9368999968283,
+      "sha256": "ac4336eb5af3be3b75e0bddad0b14e7c6eca74a6e0b667d82d30794df787a824",
+      "vram_mib": 12672,
+      "base_mib": 1271
+    },
+    {
+      "n": 1024,
+      "generated": 320,
+      "pp_ms": 318.0,
+      "decode_ms": 2972.0,
+      "wall_ms": 3298.9763999939896,
+      "sha256": "ac4336eb5af3be3b75e0bddad0b14e7c6eca74a6e0b667d82d30794df787a824",
+      "vram_mib": 12672,
+      "base_mib": 1271
+    },
+    {
+      "n": 1024,
+      "generated": 320,
+      "pp_ms": 316.0,
+      "decode_ms": 2965.0,
+      "wall_ms": 3289.8964999913005,
+      "sha256": "ac4336eb5af3be3b75e0bddad0b14e7c6eca74a6e0b667d82d30794df787a824",
+      "vram_mib": 12672,
+      "base_mib": 1271
+    }
+  ],
+  "rb_on_graph1_extended32": [
+    {
+      "n": 1024,
+      "generated": 320,
+      "pp_ms": 324.0,
+      "decode_ms": 2456.0,
+      "wall_ms": 2792.3404999892227,
+      "sha256": "ac4336eb5af3be3b75e0bddad0b14e7c6eca74a6e0b667d82d30794df787a824",
+      "vram_mib": 12694,
+      "base_mib": 1294
+    },
+    {
+      "n": 1024,
+      "generated": 320,
+      "pp_ms": 334.0,
+      "decode_ms": 2315.0,
+      "wall_ms": 2660.0864000065485,
+      "sha256": "ac4336eb5af3be3b75e0bddad0b14e7c6eca74a6e0b667d82d30794df787a824",
+      "vram_mib": 12688,
+      "base_mib": 1294
+    },
+    {
+      "n": 1024,
+      "generated": 320,
+      "pp_ms": 327.0,
+      "decode_ms": 2305.0,
+      "wall_ms": 2643.158899998525,
+      "sha256": "ac4336eb5af3be3b75e0bddad0b14e7c6eca74a6e0b667d82d30794df787a824",
+      "vram_mib": 12688,
+      "base_mib": 1294
+    }
+  ],
+  "llama_graphextended": [
+    {
+      "n": 1024,
+      "generated": 320,
+      "pp_ms": 247.953,
+      "decode_ms": 2694.143,
+      "wall_ms": 2944.638200002373,
+      "sha256": "ec650d3dc8ec031be9825758134e15ca245a235043f00a3bd1c255f0b3a3b45b",
+      "vram_mib": 12522,
+      "base_mib": 1271
+    },
+    {
+      "n": 1024,
+      "generated": 320,
+      "pp_ms": 241.013,
+      "decode_ms": 2572.699,
+      "wall_ms": 2816.058200012776,
+      "sha256": "ec650d3dc8ec031be9825758134e15ca245a235043f00a3bd1c255f0b3a3b45b",
+      "vram_mib": 12544,
+      "base_mib": 1271
+    },
+    {
+      "n": 1024,
+      "generated": 320,
+      "pp_ms": 232.711,
+      "decode_ms": 2560.409,
+      "wall_ms": 2795.2577999967616,
+      "sha256": "ec650d3dc8ec031be9825758134e15ca245a235043f00a3bd1c255f0b3a3b45b",
+      "vram_mib": 12535,
+      "base_mib": 1271
+    }
+  ]
+}

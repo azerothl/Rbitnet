@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: MIT
 #include "rbitnet_cuda_qwen4_delta.h"
 
+#include <atomic>
 namespace {
+// Distinguish new contexts even when the allocator recycles their address.
+std::atomic<uint64_t> qwen4_context_serial{0};
 // Adjacent value rows share the same query, key, decay and beta. Keep
 // both states in registers and preserve the original 32-lane dot tree.
 __global__ void qwen4_delta_pair(float *state, const float *qkv, const float *gates,
@@ -114,6 +117,7 @@ struct Qwen4DeltaChunkScratch {
 thread_local Qwen4DeltaChunkScratch qwen4_delta_chunk_scratch;
 
 struct ResidentQwen4Delta {
+    const uint64_t graph_id = ++qwen4_context_serial;
     RbitnetQwen4DeltaConfig cfg;
     RbitnetLlamaMatrix matrices[3];
     QuantKind kinds[3];
