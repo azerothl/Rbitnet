@@ -17,11 +17,30 @@ from benchmark_engines import Server, http, save_report, sha256
 
 MMQ_GGUF_SHA256 = "667b0c1932bc6ffc593ed1d03f895bf2dc8dc6df21db3042284a6f4416b06a29"
 
+MMQ_MODEL_HASHES = {
+    "mmq-1b": "3f5a22426976ab26cfe84dba63c1d08391717abb1af893e10f1b2968d862dcc1",
+    "mmq-8b": MMQ_GGUF_SHA256,
+}
+
 MODES = {
     "llama.cpp": {},
     "serial": {"RBITNET_CUDA_PREFILL": "0", "RBITNET_CUDA_PREFILL_TF32X3": "0"},
     "simt": {"RBITNET_CUDA_PREFILL": "1", "RBITNET_CUDA_PREFILL_TF32X3": "0"},
     "tensor": {"RBITNET_CUDA_PREFILL": "1", "RBITNET_CUDA_PREFILL_TF32X3": "1"},
+    # All 16 layers use Q4_K MMQ on the pinned Llama 3.2 1B Q4_K_M.
+    "mmq-1b": {
+        "RBITNET_CUDA_PREFILL": "1",
+        "RBITNET_CUDA_PREFILL_TF32X3": "1",
+        "RBITNET_CUDA_PREFILL_TOKENS": "256",
+        "RBITNET_CUDA_PREFILL_Q4K_MMQ": "mask:ffff",
+        "RBITNET_CUDA_PREFILL_Q4K_MMQ_FUSED": "1",
+        "RBITNET_CUDA_PREFILL_Q4K_MMQ_FUSED_TILE": "64",
+        "RBITNET_CUDA_PREFILL_Q4K_Q8_DOWN": "1",
+        "RBITNET_CUDA_PREFILL_Q4K_MMQ_DOWN": "all",
+        "RBITNET_CUDA_PREFILL_Q6K_Q8": "down",
+        "RBITNET_CUDA_PREFILL_Q6K_MMQ_DOWN": "64",
+        "RBITNET_PREFILL_CHUNK_TOKENS": "256",
+    },
     # Opt-in profile for the tested Llama 3.1 8B Q4_K_M tensor layout.
     "mmq-8b": {
         "RBITNET_CUDA_PREFILL": "1",
@@ -87,6 +106,11 @@ def summarize(rows, ttft):
 
 
 def measure(server, fixtures, repetitions, *, mmq=False):
+    if mmq is True:  # Existing callers enabled the 8B profile with a boolean.
+        mmq = "mmq-8b"
+    if mmq is not False and mmq not in MMQ_MODEL_HASHES:
+        raise ValueError(f"Unknown MMQ profile: {mmq}")
+
     def request(case, count, stream=False):
         before = server.metrics() if server.engine == "rbitnet" else None
         row = server.request(case, count, stream=stream)
@@ -107,7 +131,7 @@ def measure(server, fixtures, repetitions, *, mmq=False):
                 raise RuntimeError("Incomplete Rbitnet SSE response: expected finish_reason followed by [DONE]")
             row["completion_tokens"] = int(tokens)
         if mmq:
-            row["mmq_counts"] = validate_mmq(len(case["token_ids"]), before, after)
+            row["mmq_counts"] = validate_mmq(len(case["token_ids"]), before, after, profile=mmq)
         return row
 
     request(fixtures[0], 64)
@@ -141,25 +165,31 @@ def measure(server, fixtures, repetitions, *, mmq=False):
     return {"summary": summarize(rows, first_content), "requests": rows, "ttft_ms": first_content}
 
 
-def validate_mmq(length, before, after):
-    """Check individual HTTP and SSE requests against the pinned 8B layer layout."""
+def validate_mmq(length, before, after, profile="mmq-8b"):
+    """Check individual HTTP and SSE requests against the pinned layer layout."""
     wide, tail = divmod(length, 256)
     half, tail = divmod(tail, 128)
     full = wide + half
     blocks = full + int(tail == 64)
-    # 26 layers use Q/K/O + gate/up. A wide tile fuses the other 6 gate/up
-    # pairs too. Q4_K and Q6_K down require a full tile.
+    if profile == "mmq-1b":
+        layers, extra, q4_down, q6_down = 16, 0, 8, 8
+    elif profile == "mmq-8b":
+        layers, extra, q4_down, q6_down = 26, 6, 16, 14
+    else:
+        raise ValueError(f"Unknown MMQ profile: {profile}")
+    # Q/K/O + gate/up for each selected layer. Only wide tiles fuse the
+    # extra gate/up pairs, and down projections require a full tile.
     expected = {
-        "q4k_mmq": 130 * blocks + 12 * wide,
-        "q4k_mmq_fused": 26 * blocks + 6 * wide,
-        "q4k_mmq_down": 16 * full,
-        "q6k_mmq_down": 14 * full,
+        "q4k_mmq": 5 * layers * blocks + 2 * extra * wide,
+        "q4k_mmq_fused": layers * blocks + extra * wide,
+        "q4k_mmq_down": q4_down * full,
+        "q6k_mmq_down": q6_down * full,
     }
     counters = {op: f"rbitnet_core_gpu_llama_{op}_calls_total" for op in expected}
     counters["prefix_hits"] = "rbitnet_core_prefix_cache_hits_total"
     counts = {op: after[key] - before[key] for op, key in counters.items()}
     if counts != {**expected, "prefix_hits": 0}:
-        raise RuntimeError(f"Unexpected MMQ counts at length {length}: {counts}, expected {expected} with cold KV")
+        raise RuntimeError(f"Unexpected {profile} counts at length {length}: {counts}, expected {expected} with cold KV")
     return counts
 
 
@@ -191,7 +221,11 @@ def capture(args, model, config, mode, request, output):
             else:
                 raise RuntimeError("Profile server did not start")
             time.sleep(max(0, 5.7 - (time.monotonic() - started)))
-            row = Server(config, model, "rbitnet", "gpu", output).request(request, 1)
+            server = Server(config, model, "rbitnet", "gpu", output)
+            before = server.metrics() if mode in MMQ_MODEL_HASHES else None
+            row = server.request(request, 1)
+            if mode in MMQ_MODEL_HASHES:
+                validate_mmq(len(request["token_ids"]), before, server.metrics(), profile=mode)
             if not row["prompt_count_matches"]:
                 raise RuntimeError("Profile request uses a different token count")
             if process.wait(timeout=45) != 0:
@@ -202,6 +236,20 @@ def capture(args, model, config, mode, request, output):
                 process.wait(timeout=10)
 
 
+def validate_mmq_selection(modes, models, overrides):
+    """Check all measured and traced modes before starting any engine."""
+    profiles = set(modes).intersection(MMQ_MODEL_HASHES)
+    if not profiles:
+        return
+    if len(profiles) != 1:
+        raise ValueError("Run mmq-1b and mmq-8b separately with their matching GGUF")
+    profile = profiles.pop()
+    if overrides:
+        raise ValueError(f"Use a clean manifest without rbitnet_env for the controlled {profile} comparison")
+    if not models or any(sha256(m["gguf"]) != MMQ_MODEL_HASHES[profile] for m in models):
+        raise ValueError(f"{profile} requires its pinned Q4_K_M GGUF (see #234)")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--manifest", required=True, type=Path)
@@ -210,7 +258,7 @@ def main():
     parser.add_argument("--serial-repeats", type=int, help="Use a smaller sample for the slow serial control")
     parser.add_argument("--ollama-repeats", type=int, default=3)
     parser.add_argument("--nsys", type=Path)
-    parser.add_argument("--profile-modes", nargs="+", choices=("serial", "simt", "tensor", "auto", "mmq-8b"),
+    parser.add_argument("--profile-modes", nargs="+", choices=("serial", "simt", "tensor", "auto", *MMQ_MODEL_HASHES),
                         default=["serial", "simt", "tensor"])
     parser.add_argument("--modes", nargs="+", choices=MODES,
                         default=["llama.cpp", "serial", "simt", "tensor", "ollama"])
@@ -221,19 +269,17 @@ def main():
     if min(args.repeats, *repeats.values(), *args.lengths) < 1:
         parser.error("Token lengths and repetition counts must be positive")
     config = json.loads(args.manifest.read_text(encoding="utf-8-sig"))
-    if "mmq-8b" in args.modes or (args.nsys and "mmq-8b" in args.profile_modes):
-        if config.get("rbitnet_env"):
-            parser.error("Use a clean manifest without rbitnet_env for the controlled mmq-8b comparison")
-        selected = [m for m in config["models"] if not args.models or m["id"] in args.models]
-        if not selected or any(sha256(m["gguf"]) != MMQ_GGUF_SHA256 for m in selected):
-            parser.error("mmq-8b requires the pinned Llama 3.1 8B Q4_K_M GGUF (see #234)")
+    selected = [m for m in config["models"] if not args.models or m["id"] in args.models]
+    try:
+        validate_mmq_selection(args.modes + (args.profile_modes if args.nsys else []),
+                               selected, config.get("rbitnet_env"))
+    except ValueError as exc:
+        parser.error(str(exc))
     config.setdefault("port", open_port())
     config.setdefault("context", 2048)
     args.output.mkdir(parents=True, exist_ok=True)
     report = {"context": config["context"], "environment": config.get("environment", {}), "models": [], "rows": []}
-    for model in config["models"]:
-        if args.models and model["id"] not in args.models:
-            continue
+    for model in selected:
         report["models"].append({"id": model["id"], "sha256": sha256(model["gguf"]),
                                  "tokenizer_sha256": sha256(model["tokenizer"])})
         ref = Server(config, model, "llama.cpp", "gpu", args.output)
@@ -253,7 +299,8 @@ def main():
             try:
                 server.start()
                 for n, cases in requests.items():
-                    result = measure(server, cases, repeats.get(mode, args.repeats), mmq=mode == "mmq-8b")
+                    result = measure(server, cases, repeats.get(mode, args.repeats),
+                                     mmq=mode if mode in MMQ_MODEL_HASHES else False)
                     row["cases"][n] = result
                     print(model["id"], mode, n, result["summary"], flush=True)
                 if engine == "rbitnet":

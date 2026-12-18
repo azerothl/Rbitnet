@@ -69,7 +69,39 @@ __device__ void q4k_store4_tf32(const uint8_t *row,unsigned col,int sub,float sc
     }
 }
 
-template<QuantKind kind>
+// One aligned vector per four columns in a full residual projection.
+// Keep the original TF32 splitting and K=32 accumulation below.
+__device__ __forceinline__ void split_tf32_four(float4 v, float *hi, float *lo) {
+    const float4 h = make_float4(round_tf32(v.x), round_tf32(v.y), round_tf32(v.z), round_tf32(v.w));
+    *reinterpret_cast<float4 *>(hi) = h;
+    *reinterpret_cast<float4 *>(lo) = make_float4(
+        round_tf32(__fsub_rn(v.x, h.x)), round_tf32(__fsub_rn(v.y, h.y)),
+        round_tf32(__fsub_rn(v.z, h.z)), round_tf32(__fsub_rn(v.w, h.w)));
+}
+
+__device__ __forceinline__ uint32_t q6k_load_four(const uint8_t *p) {
+    // Q6_K superblocks have a 210-byte stride.
+    const auto *v = reinterpret_cast<const uint16_t *>(p);
+    return uint32_t(v[0]) | (uint32_t(v[1]) << 16);
+}
+
+__device__ __forceinline__ float4 q6k_tf32_weights(const uint8_t *row, unsigned col, unsigned j) {
+    const auto *b = row + size_t(col / 256) * 210;
+    const unsigned g = (col / 32) % 8, half = g / 4, quarter = g % 4;
+    const unsigned lo = q6k_load_four(b + half * 64 + (quarter % 2) * 32 + j);
+    const unsigned hi = q6k_load_four(b + 128 + half * 32 + j);
+    const unsigned codes = ((lo >> (quarter / 2 * 4)) & 0x0f0f0f0fu)
+                         | (((hi >> (quarter * 2)) & 0x03030303u) << 4);
+    const float d = fp16_bits_to_f32(*reinterpret_cast<const uint16_t *>(b + 208));
+    const float scale = d * float(int8_t(b[192 + g * 2 + j / 16]));
+    float v[4];
+    #pragma unroll
+    for (unsigned k = 0; k < 4; ++k)
+        v[k] = scale * float(int((codes >> (k * 8)) & 63) - 32);
+    return make_float4(v[0], v[1], v[2], v[3]);
+}
+
+template<QuantKind kind, bool full = false>
 __global__ void quant_prefill_tf32x3(const uint8_t *w,size_t row_bytes,const float *x,
     unsigned cols,unsigned rows,unsigned tokens,float *y) {
 #if __CUDA_ARCH__ >= 800
@@ -82,29 +114,46 @@ __global__ void quant_prefill_tf32x3(const uint8_t *w,size_t row_bytes,const flo
     wm::fragment<wm::accumulator,16,16,8,float> total,main,correction;
     wm::fill_fragment(total,0.0f);
     for(unsigned base=0;base<cols;base+=32) {
-        if constexpr(kind==QuantKind::Q4_K) {
-            if(tid<32) {
-                unsigned row=blockIdx.x*32+tid;
-                if(row<rows && base<cols) q4k_group_scale(w+size_t(row)*row_bytes,base,q4_scale[tid],q4_min[tid]);
-                else {q4_scale[tid]=0;q4_min[tid]=0;}
-            }
-            __syncthreads();
-            for(int pass=0;pass<2;pass++) {
-                unsigned job=tid+pass*128,r=job/8,sub=job%8,row=blockIdx.x*32+r;
-                if(row<rows && base<cols) q4k_store4_tf32(w+size_t(row)*row_bytes,base,int(sub),q4_scale[r],q4_min[r],wh[r],wl[r]);
-                else for(int k=0;k<4;k++) {wh[r][sub*4+k]=0;wl[r][sub*4+k]=0;}
+        if constexpr (full) {
+            #pragma unroll
+            for (unsigned i = tid; i < 256; i += 128) {
+                const unsigned r = i / 8, j = (i % 8) * 4;
+                const auto *row = w + size_t(blockIdx.x * 32 + r) * row_bytes;
+                const auto *input = x + size_t(blockIdx.y * 32 + r) * cols + base + j;
+                split_tf32_four(*reinterpret_cast<const float4 *>(input), xh[r] + j, xl[r] + j);
+                if constexpr (kind == QuantKind::Q6_K) {
+                    split_tf32_four(q6k_tf32_weights(row, base, j), wh[r] + j, wl[r] + j);
+                } else {
+                    float scale, minimum;
+                    q4k_group_scale(row, base, scale, minimum);
+                    q4k_store4_tf32(row, base, j / 4, scale, minimum, wh[r], wl[r]);
+                }
             }
         } else {
-        for(unsigned i=tid;i<32*32;i+=128) {
-            unsigned r=i/32,k=i%32,row=blockIdx.x*32+r;
-            float value=(row<rows && base+k<cols)?weight_at<kind>(w+size_t(row)*row_bytes,base+k):0;
-            float high=round_tf32(value);wh[r][k]=high;wl[r][k]=round_tf32(__fsub_rn(value,high));
-        }
-        }
-        for(unsigned i=tid;i<32*32;i+=128) {
-            unsigned t=i/32,k=i%32,token=blockIdx.y*32+t;
-            float value=(token<tokens && base+k<cols)?x[size_t(token)*cols+base+k]:0;
-            float high=round_tf32(value);xh[t][k]=high;xl[t][k]=round_tf32(__fsub_rn(value,high));
+            if constexpr(kind==QuantKind::Q4_K) {
+                if(tid<32) {
+                    unsigned row=blockIdx.x*32+tid;
+                    if(row<rows && base<cols) q4k_group_scale(w+size_t(row)*row_bytes,base,q4_scale[tid],q4_min[tid]);
+                    else {q4_scale[tid]=0;q4_min[tid]=0;}
+                }
+                __syncthreads();
+                for(int pass=0;pass<2;pass++) {
+                    unsigned job=tid+pass*128,r=job/8,sub=job%8,row=blockIdx.x*32+r;
+                    if(row<rows && base<cols) q4k_store4_tf32(w+size_t(row)*row_bytes,base,int(sub),q4_scale[r],q4_min[r],wh[r],wl[r]);
+                    else for(int k=0;k<4;k++) {wh[r][sub*4+k]=0;wl[r][sub*4+k]=0;}
+                }
+            } else {
+                for(unsigned i=tid;i<32*32;i+=128) {
+                    unsigned r=i/32,k=i%32,row=blockIdx.x*32+r;
+                    float value=(row<rows && base+k<cols)?weight_at<kind>(w+size_t(row)*row_bytes,base+k):0;
+                    float high=round_tf32(value);wh[r][k]=high;wl[r][k]=round_tf32(__fsub_rn(value,high));
+                }
+            }
+            for(unsigned i=tid;i<32*32;i+=128) {
+                unsigned t=i/32,k=i%32,token=blockIdx.y*32+t;
+                float value=(token<tokens && base+k<cols)?x[size_t(token)*cols+base+k]:0;
+                float high=round_tf32(value);xh[t][k]=high;xl[t][k]=round_tf32(__fsub_rn(value,high));
+            }
         }
         __syncthreads();wm::fill_fragment(main,0.0f);wm::fill_fragment(correction,0.0f);
         #pragma unroll
@@ -118,6 +167,11 @@ __global__ void quant_prefill_tf32x3(const uint8_t *w,size_t row_bytes,const flo
         }
         for(unsigned i=0;i<total.num_elements;i++)total.x[i]=__fadd_rn(total.x[i],__fadd_rn(main.x[i],correction.x[i]));
         __syncthreads();
+    }
+    if constexpr (full) {
+        float *dst = y + size_t(blockIdx.y * 32 + (warp % 2) * 16) * rows + blockIdx.x * 32 + (warp / 2) * 16;
+        wm::store_matrix_sync(dst, total, rows, wm::mem_col_major);
+        return;
     }
     wm::store_matrix_sync(&output[(warp/2)*16][(warp%2)*16],total,32,wm::mem_row_major);
     __syncthreads();

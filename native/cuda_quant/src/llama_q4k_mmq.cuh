@@ -15,7 +15,7 @@ __global__ void llama_q4k_mmq_fp32(const uint8_t *weights, size_t row_bytes,
     constexpr unsigned rows_per_tile = 64;
     constexpr unsigned groups_per_tile = 2;
     __shared__ Q4KMMQWeightPair staged_weights[rows_per_tile];
-    __shared__ __align__(8) Q8ActivationGroup staged_activations[passes * tokens_per_tile * groups_per_tile];
+    __shared__ __align__(16) Q8ActivationGroup staged_activations[passes * tokens_per_tile * groups_per_tile];
 
     const unsigned row_base = blockIdx.x * rows_per_tile;
     const unsigned token_base = blockIdx.y * tokens_per_tile;
@@ -32,7 +32,7 @@ __global__ void llama_q4k_mmq_fp32(const uint8_t *weights, size_t row_bytes,
     }
 
     for (unsigned group = first_group; group < end_group; group += groups_per_tile) {
-        stage_prefill_q8_activations<passes, groups_per_tile, tokens_per_tile>(
+        stage_mmq_activations<passes, groups_per_tile, tokens_per_tile>(
             staged_activations, activation, group, token_base, groups, tokens);
         if (threadIdx.x < rows_per_tile) {
             const auto *row = weights + size_t(row_base + threadIdx.x) * row_bytes;
@@ -65,18 +65,18 @@ __global__ void llama_q4k_mmq_fp32(const uint8_t *weights, size_t row_bytes,
             for (unsigned tile = 0; tile < tokens_per_tile / 8; ++tile) {
                 #pragma unroll
                 for (unsigned pass = 0; pass < passes; ++pass) {
-                    const auto *b = staged_activations + (k * passes + pass) * tokens_per_tile + tile * 8;
+                    const auto *b = staged_activations + (pass * tokens_per_tile + tile * 8) * groups_per_tile + k;
                     int dot[4];
                     asm("mma.sync.aligned.m16n8k32.row.col.s32.s8.s8.s32 "
                         "{%0,%1,%2,%3},{%4,%5,%6,%7},{%8,%9},{0,0,0,0};"
                         : "=r"(dot[0]), "=r"(dot[1]), "=r"(dot[2]), "=r"(dot[3])
                         : "r"(a0), "r"(a1), "r"(a2), "r"(a3),
-                          "r"(b[lane / 4].words[sub_lane]), "r"(b[lane / 4].words[sub_lane + 4]));
+                          "r"(b[(lane / 4) * groups_per_tile].words[sub_lane]), "r"(b[(lane / 4) * groups_per_tile].words[sub_lane + 4]));
                     #pragma unroll
                     for (unsigned t = 0; t < 2; ++t) {
-                        const auto &x = b[sub_lane * 2 + t];
-                        const float dot0 = fmaf(scale0, float(dot[t]), -min0 * float(x.sum));
-                        const float dot1 = fmaf(scale1, float(dot[t + 2]), -min1 * float(x.sum));
+                        const auto &x = b[(sub_lane * 2 + t) * groups_per_tile];
+                        const float dot0 = fmaf(scale0, float(dot[t]), -min0 * x.sum);
+                        const float dot1 = fmaf(scale1, float(dot[t + 2]), -min1 * x.sum);
                         accumulators[tile][t] = fmaf(x.scale, dot0, accumulators[tile][t]);
                         accumulators[tile][t + 2] = fmaf(x.scale, dot1, accumulators[tile][t + 2]);
                     }
@@ -154,9 +154,10 @@ __device__ __forceinline__ void q4k_mmq_accumulate(const Q4KMMQFragment &w, uint
         : "r"(w.a0), "r"(w.a1), "r"(w.a2), "r"(w.a3), "r"(b0), "r"(b1));
     #pragma unroll
     for (unsigned t = 0; t < 2; ++t) {
-        const auto &x = activations[sub_lane * 2 + t];
-        const float dot0 = fmaf(w.scale0, float(dot[t]), -w.min0 * float(x.sum));
-        const float dot1 = fmaf(w.scale1, float(dot[t + 2]), -w.min1 * float(x.sum));
+        // Each token stores its pair of consecutive groups side by side.
+        const auto &x = activations[(sub_lane * 2 + t) * 2];
+        const float dot0 = fmaf(w.scale0, float(dot[t]), -w.min0 * x.sum);
+        const float dot1 = fmaf(w.scale1, float(dot[t + 2]), -w.min1 * x.sum);
         accumulator[t] = fmaf(x.scale, dot0, accumulator[t]);
         accumulator[t + 2] = fmaf(x.scale, dot1, accumulator[t + 2]);
     }
@@ -171,7 +172,7 @@ __global__ void llama_q4k_mmq_gate_up_silu(const uint8_t *gate_weights, size_t g
     constexpr unsigned rows_per_tile = 64, groups_per_tile = 2, passes = 2;
     constexpr unsigned activation_groups = passes * tile * groups_per_tile;
     __shared__ Q4KMMQWeightPair weights[2][rows_per_tile];
-    __shared__ __align__(8) Q8ActivationGroup staged_activations[activation_groups];
+    __shared__ __align__(16) Q8ActivationGroup staged_activations[activation_groups];
     const unsigned row_base = blockIdx.x * rows_per_tile, token_base = blockIdx.y * tile;
     const unsigned lane = threadIdx.x % 32, warp = threadIdx.x / 32, sub_lane = lane % 4;
     const unsigned row0 = warp * 16 + lane / 4, row1 = row0 + 8;
@@ -182,7 +183,7 @@ __global__ void llama_q4k_mmq_gate_up_silu(const uint8_t *gate_weights, size_t g
     float gate[tile / 8][4] = {}, up[tile / 8][4] = {};
 
     for (unsigned group = 0; group < groups; group += groups_per_tile) {
-        stage_prefill_q8_activations<passes, groups_per_tile, tile>(
+        stage_mmq_activations<passes, groups_per_tile, tile>(
             staged_activations, activation, group, token_base, groups, tokens);
         q4k_mmq_stage_weight(row, group, weights[branch][weight_row]);
         __pipeline_wait_prior(0);
@@ -195,9 +196,9 @@ __global__ void llama_q4k_mmq_gate_up_silu(const uint8_t *gate_weights, size_t g
             for (unsigned t = 0; t < tile / 8; ++t) {
                 #pragma unroll
                 for (unsigned pass = 0; pass < passes; ++pass) {
-                    const auto *x = staged_activations + (k * passes + pass) * tile + t * 8;
-                    const uint32_t b0 = x[lane / 4].words[sub_lane];
-                    const uint32_t b1 = x[lane / 4].words[sub_lane + 4];
+                    const auto *x = staged_activations + (pass * tile + t * 8) * groups_per_tile + k;
+                    const uint32_t b0 = x[(lane / 4) * groups_per_tile].words[sub_lane];
+                    const uint32_t b1 = x[(lane / 4) * groups_per_tile].words[sub_lane + 4];
                     q4k_mmq_accumulate(g, b0, b1, x, sub_lane, gate[t]);
                     q4k_mmq_accumulate(u, b0, b1, x, sub_lane, up[t]);
                 }

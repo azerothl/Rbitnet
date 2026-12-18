@@ -11,6 +11,65 @@
 namespace {
 void launch_ordered_gemm(QuantKind,const uint8_t*,size_t,const float*,unsigned,unsigned,unsigned,float*,cudaStream_t,unsigned);
 
+// The 1B and 8B MMQ profiles also use fixed widths for resident decode.
+// Keep one warp per row and exactly the same per-lane FMAs and reduction as
+// quant_row_dots. The fixed shapes avoid a per-row batch division.
+template<QuantKind kind, unsigned cols>
+__global__ void llama_fixed_matvec(const uint8_t *__restrict__ weights, size_t row_bytes,
+    const float *__restrict__ x, float *__restrict__ output) {
+    const unsigned row = blockIdx.x * 4 + threadIdx.x / 32;
+    const unsigned lane = threadIdx.x % 32;
+    const auto *w = weights + size_t(row) * row_bytes;
+    float sum = 0.0f;
+    if constexpr (kind == QuantKind::Q4_K) {
+        const unsigned shift = lane & 24;
+        #pragma unroll 2
+        for (unsigned block = 0; block < cols / 256; ++block) {
+            const auto *b = w + block * 144;
+            // Each eight-lane group reads one byte of every packed scale word.
+            const uint4 header = *reinterpret_cast<const uint4 *>(b);
+            const float d = fp16_bits_to_f32(uint16_t(header.x));
+            const float dm = fp16_bits_to_f32(uint16_t(header.x >> 16));
+            const unsigned a = header.y >> shift, m = header.z >> shift, t = header.w >> shift;
+            #pragma unroll
+            for (unsigned step = 0; step < 2; ++step) {
+                const unsigned sc = step ? (t & 15) | ((a >> 2) & 48) : a & 63;
+                const unsigned mn = step ? ((t >> 4) & 15) | ((m >> 2) & 48) : m & 63;
+                const float scale = d * float(sc), minimum = dm * float(mn);
+                const auto *codes = reinterpret_cast<const uint32_t *>(b + 16 + step * 64);
+                const unsigned packed = codes[(lane / 16) * 8 + lane % 8] >> ((lane & 8) / 2);
+                const float4 v = reinterpret_cast<const float4 *>(x)[block * 64 + step * 32 + lane];
+                #pragma unroll
+                for (unsigned k = 0; k < 4; ++k) {
+                    const float q = float((packed >> (8 * k)) & 15);
+                    const float value = __fsub_rn(__fmul_rn(scale, q), minimum);
+                    sum = fmaf(value, k == 0 ? v.x : k == 1 ? v.y : k == 2 ? v.z : v.w, sum);
+                }
+            }
+        }
+        #pragma unroll
+        for (unsigned shift = 16; shift; shift /= 2)
+            sum += __shfl_down_sync(0xffffffff, sum, shift);
+    } else {
+        sum = quant_row_dot<kind>(w, x, cols);
+    }
+    if (!lane) output[row] = sum;
+}
+
+template<unsigned cols>
+static bool launch_llama_fixed_matvec(QuantKind kind, const RbitnetLlamaMatrix &m,
+    const float *x, float *y, cudaStream_t stream) {
+    const auto *w = static_cast<const uint8_t *>(m.weights);
+    if (m.rows % 4 || reinterpret_cast<uintptr_t>(x) % 16) return false;
+    if (kind == QuantKind::Q4_K && !(reinterpret_cast<uintptr_t>(w) % 16) && !(m.row_bytes % 16))
+        llama_fixed_matvec<QuantKind::Q4_K, cols><<<m.rows / 4, 128, 0, stream>>>(w, m.row_bytes, x, y);
+    else if (kind == QuantKind::Q6_K)
+        llama_fixed_matvec<QuantKind::Q6_K, cols><<<m.rows / 4, 128, 0, stream>>>(w, m.row_bytes, x, y);
+    else
+        return false;
+    return true;
+}
+
 __global__ void resident_norm(float *x,const float *weights,float epsilon,unsigned n,float *y,const float *residual=nullptr) {
     x+=size_t(blockIdx.x)*n;y+=size_t(blockIdx.x)*n;if(residual)residual+=size_t(blockIdx.x)*n;
     __shared__ float sums[8];
@@ -202,6 +261,13 @@ struct ResidentLlama {
     }
     void matrix(const RbitnetLlamaMatrix &m,const float *input,float *result) {
         QuantKind kind; resident_kind(m.type,kind);
+        if (q4k_mmq_layers && cfg.embd == 4096 && cfg.ffn == 14336 && cfg.layers == 32) {
+            if (m.cols == 4096 && launch_llama_fixed_matvec<4096>(kind, m, input, result, stream)) return;
+            if (m.cols == 14336 && launch_llama_fixed_matvec<14336>(kind, m, input, result, stream)) return;
+        } else if (q4k_mmq_layers && cfg.embd == 2048 && cfg.ffn == 8192 && cfg.layers == 16) {
+            if (m.cols == 2048 && launch_llama_fixed_matvec<2048>(kind, m, input, result, stream)) return;
+            if (m.cols == 8192 && launch_llama_fixed_matvec<8192>(kind, m, input, result, stream)) return;
+        }
         launch_quant_kernel(kind,m.weights,m.row_bytes,input,m.cols,m.rows,m.rows,result,stream);
     }
     void enqueue(unsigned mode) {
@@ -756,7 +822,20 @@ static int llama_prefill_impl(void *context,const float *embeddings,unsigned pos
     auto matrix=[&](const RbitnetLlamaMatrix &m,const float *x,float *y,bool layer=true) {
         QuantKind kind;resident_kind(m.type,kind);
         if(r->kv_format || (layer && ordered_layers))launch_ordered_gemm(kind,static_cast<const uint8_t*>(m.weights),m.row_bytes,x,m.cols,m.rows,count,y,r->stream,0);
-        else launch_prefill_gemm(kind,m.weights,m.row_bytes,x,m.cols,m.rows,count,y,r->stream,uses_tensor(m));
+        else if (!all && r->q4k_mmq_layers && uses_tensor(m) && count % 32 == 0
+                 && m.rows % 32 == 0 && m.cols % 256 == 0 && m.row_bytes % 2 == 0
+                 && (kind == QuantKind::Q6_K || (kind == QuantKind::Q4_K && m.row_bytes % 4 == 0))
+                 && reinterpret_cast<uintptr_t>(m.weights) % 4 == 0
+                 && reinterpret_cast<uintptr_t>(x) % 16 == 0 && reinterpret_cast<uintptr_t>(y) % 32 == 0) {
+            const dim3 grid(m.rows / 32, count / 32);
+            const auto *w = static_cast<const uint8_t *>(m.weights);
+            if (kind == QuantKind::Q6_K)
+                quant_prefill_tf32x3<QuantKind::Q6_K, true><<<grid, 128, 0, r->stream>>>(
+                    w, m.row_bytes, x, m.cols, m.rows, count, y);
+            else
+                quant_prefill_tf32x3<QuantKind::Q4_K, true><<<grid, 128, 0, r->stream>>>(
+                    w, m.row_bytes, x, m.cols, m.rows, count, y);
+        } else launch_prefill_gemm(kind,m.weights,m.row_bytes,x,m.cols,m.rows,count,y,r->stream,uses_tensor(m));
     };
     size_t layer_stride=size_t(stride)*c.capacity;
     resident_norm<<<count,256,0,r->stream>>>(p[0],r->layers[0].attn_norm,c.epsilon,c.embd,p[1]);
