@@ -238,28 +238,36 @@ bool enqueue_qwen4_joint_batch(const RbitnetQwen4FfnDescriptor &descriptor,
             descriptor.router_bias, c.width, c.experts, inputs, workspace);
     qwen4_batch_routes<<<tokens, joint_threads, 0, stream>>>(c.experts, c.expert_scale, workspace);
     const auto grouped = qwen4_grouped_mode(c, tokens);
+    const bool use_q8 = qwen4_use_q8(c, grouped);
+    static const bool request_mma = [] {
+        const auto *v = std::getenv("RBITNET_QWEN4_CUDA_EXPERT_MMA");
+        return v && !std::strcmp(v, "1");
+    }();
+    const bool expert_mma = use_q8 && request_mma && tf32_prefill_supported();
+    static const bool request_large = [] {
+        const auto *v = std::getenv("RBITNET_QWEN4_CUDA_MMQ_TILE");
+        return v && !std::strcmp(v, "16");
+    }();
+    // The wider schedule applies only to the paired DP4A projection.
+    const bool large = request_large && tokens >= 256 && use_q8 && !expert_mma
+        && qwen4_q8_mode() == Qwen4Q8Mode::Both;
     unsigned *tile_count = nullptr;
     Qwen4ExpertTile *tiles = nullptr;
     if (grouped.tile) {
         tile_count = reinterpret_cast<unsigned *>(scratch + stride * tokens);
         tiles = reinterpret_cast<Qwen4ExpertTile *>(tile_count + 1);
         qwen4_grouped_schedule<<<1, joint_threads, 0, stream>>>(
-            workspace, tokens, c.experts, grouped.tile, tile_count, tiles);
+            workspace, tokens, c.experts, large ? 16u : grouped.tile, tile_count, tiles);
     }
 
     const dim3 gate_grid((c.routed_hidden + joint_batch_slots - 1) / joint_batch_slots,
         joint_batch_slots, tokens);
     const auto *routed_gate = static_cast<const uint8_t *>(m[2].weights);
     const auto *routed_up = static_cast<const uint8_t *>(m[3].weights);
-    auto *q8 = qwen4_use_q8(c, grouped) ? reinterpret_cast<Qwen4Q8Block *>(
+    auto *q8 = use_q8 ? reinterpret_cast<Qwen4Q8Block *>(
         scratch + stride * tokens + qwen4_grouped_schedule_cells(tokens)) : nullptr;
     if (q8 && (reinterpret_cast<uintptr_t>(q8) & 7u))
         q8 = reinterpret_cast<Qwen4Q8Block *>(reinterpret_cast<float *>(q8) + 1);
-    static const bool request_mma = [] {
-        const auto *v = std::getenv("RBITNET_QWEN4_CUDA_EXPERT_MMA");
-        return v && !std::strcmp(v, "1");
-    }();
-    const bool expert_mma = q8 && request_mma && tf32_prefill_supported();
     const auto *wide = reinterpret_cast<const Qwen4WideExpertTile *>(tiles);
     const bool gate_q8 = q8 && qwen4_q8_mode() != Qwen4Q8Mode::Down;
     const bool down_q8 = q8 && qwen4_q8_mode() != Qwen4Q8Mode::Gate;
@@ -274,6 +282,10 @@ bool enqueue_qwen4_joint_batch(const RbitnetQwen4FfnDescriptor &descriptor,
         if (gate_q8 && expert_mma) { \
             qwen4_expert_mma<id, true><<<1024, 128, 0, stream>>>( \
                 descriptor.codebooks, routed_gate, routed_up, q8, workspace, tile_count, wide); \
+        } else if (large) { \
+            qwen4_mmq<id, true, 16><<<1024, 128, 0, stream>>>( \
+                descriptor.codebooks, routed_gate, routed_up, q8, workspace, tile_count, \
+                reinterpret_cast<const Qwen4MmqTile *>(tiles)); \
         } else if (gate_q8) { \
             qwen4_mmq<id, true><<<1024, 128, 0, stream>>>( \
                 descriptor.codebooks, routed_gate, routed_up, q8, workspace, tile_count, wide); \
@@ -296,6 +308,11 @@ bool enqueue_qwen4_joint_batch(const RbitnetQwen4FfnDescriptor &descriptor,
     }
 #undef RBITNET_QWEN4_BATCH_GATE_UP
 
+    // Rebuild in place after gate/up. Down reads the original eight-column
+    // schedule to keep register use low for the short 512-weight rows.
+    if (large)
+        qwen4_grouped_schedule<<<1, joint_threads, 0, stream>>>(
+            workspace, tokens, c.experts, grouped.tile, tile_count, tiles);
     const dim3 down_grid(c.width, tokens);
     const auto *routed_down = static_cast<const uint8_t *>(m[4].weights);
     static const bool narrow_down = [] {

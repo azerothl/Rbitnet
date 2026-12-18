@@ -52,13 +52,19 @@ unsigned qwen4_grouped_grid_blocks(unsigned rows, unsigned tokens) {
     return possible < grouped_max_grid_blocks ? possible : grouped_max_grid_blocks;
 }
 
-template<unsigned Capacity>
+template<unsigned Capacity, typename Index = unsigned>
 struct Qwen4ExpertTileStorage {
     unsigned expert, count;
-    unsigned assignments[Capacity]; // Token-major index in the original top-k slots.
+    Index assignments[Capacity]; // Token-major index in the original top-k slots.
 };
 using Qwen4ExpertTile = Qwen4ExpertTileStorage<4>;
 using Qwen4WideExpertTile = Qwen4ExpertTileStorage<8>;
+
+// Even at 512 tokens each top-k assignment fits in 12 bits. Keep the
+// existing schedule allocation and Q8 scratch offset for double-width tiles.
+using Qwen4MmqTile = Qwen4ExpertTileStorage<16, uint16_t>;
+static_assert(sizeof(Qwen4MmqTile) == sizeof(Qwen4WideExpertTile));
+static_assert(grouped_token_limit * joint_batch_slots <= 65536);
 
 size_t qwen4_grouped_schedule_cells(unsigned tokens) {
     static_assert(sizeof(unsigned) == sizeof(float));
@@ -70,8 +76,8 @@ size_t qwen4_grouped_schedule_cells(unsigned tokens) {
     return 1 + size_t(tokens) * joint_batch_slots * (tile_bytes / sizeof(float));
 }
 
-template<unsigned Capacity>
-__device__ __forceinline__ void qwen4_grouped_write_member(Qwen4ExpertTileStorage<Capacity> *tiles,
+template<unsigned Capacity, typename Index>
+__device__ __forceinline__ void qwen4_grouped_write_member(Qwen4ExpertTileStorage<Capacity, Index> *tiles,
     unsigned index, unsigned capacity, unsigned expert, unsigned rank, unsigned expert_count,
     unsigned assignment) {
     const unsigned member = rank % capacity;
@@ -125,7 +131,10 @@ __global__ void qwen4_grouped_schedule(JointBatchWorkspace workspace, unsigned t
         if (assignment < total) {
             const unsigned expert = ids[i], rank = ranks[i];
             const unsigned index = offsets[expert] + rank / tile_size;
-            if (tile_size == 8) {
+            if (tile_size == 16) {
+                qwen4_grouped_write_member(reinterpret_cast<Qwen4MmqTile *>(tiles),
+                    index, tile_size, expert, rank, counts[expert], assignment);
+            } else if (tile_size == 8) {
                 qwen4_grouped_write_member(reinterpret_cast<Qwen4WideExpertTile *>(tiles),
                     index, tile_size, expert, rank, counts[expert], assignment);
             } else {

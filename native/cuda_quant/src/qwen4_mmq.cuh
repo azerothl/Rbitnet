@@ -95,10 +95,10 @@ __device__ __forceinline__ float qwen4_tile_sum(float (&values)[N]) {
     }
 }
 
-template<unsigned Type, bool Gate, unsigned N>
+template<unsigned Type, bool Gate, unsigned N, typename Tile>
 __device__ __forceinline__ void qwen4_q8_row(const RbitnetIqCodebooks &tables,
     const uint8_t *weights, const uint8_t *up, const Qwen4Q8Block *packed,
-    const Qwen4WideExpertTile &tile, unsigned row, JointBatchWorkspace ws) {
+    const Tile &tile, unsigned row, JointBatchWorkspace ws) {
     const unsigned lane = threadIdx.x % 32;
     constexpr unsigned blocks = Gate ? 8 : 2;
     float sums[N]{}, ups[N]{};
@@ -148,12 +148,11 @@ __device__ __forceinline__ void qwen4_q8_row(const RbitnetIqCodebooks &tables,
         ws.activation(token)[4096 + slot * 2048 + row] = ws.probabilities(token)[slot] * value;
 }
 
-template<unsigned Type, bool Gate>
-// Leave room for at least five resident four-warp blocks on SM89
-// even when eight token columns are active in the paired projection.
-__global__ void __launch_bounds__(128, 5) qwen4_mmq(const RbitnetIqCodebooks *tables, const uint8_t *weights,
+// The paired 16-column gate/up holds 32 accumulators per lane.
+template<unsigned Type, bool Gate, unsigned Capacity = 8, typename Tile>
+__global__ void __launch_bounds__(128, (Capacity == 16 ? 3 : 5)) qwen4_mmq(const RbitnetIqCodebooks *tables, const uint8_t *weights,
     const uint8_t *up, const Qwen4Q8Block *packed, JointBatchWorkspace ws,
-    const unsigned *count, const Qwen4WideExpertTile *tiles) {
+    const unsigned *count, const Tile *tiles) {
     constexpr unsigned rows = Gate ? 512 : 2048;
     constexpr unsigned bytes = (Gate ? 8 : 2) * iq_block_bytes(Type);
     constexpr unsigned row_tiles = rows / 4;
@@ -162,6 +161,12 @@ __global__ void __launch_bounds__(128, 5) qwen4_mmq(const RbitnetIqCodebooks *ta
         const unsigned row = (work % row_tiles) * 4 + threadIdx.x / 32;
         const size_t off = (size_t(tile.expert) * rows + row) * bytes;
         const auto *u = Gate ? up + off : nullptr;
+        if constexpr (Capacity == 16) {
+            if (tile.count > 8) {
+                qwen4_q8_row<Type, Gate, 16>(*tables, weights + off, u, packed, tile, row, ws);
+                continue;
+            }
+        }
         if (tile.count <= 2)
             qwen4_q8_row<Type, Gate, 2>(*tables, weights + off, u, packed, tile, row, ws);
         else if (tile.count <= 4)
