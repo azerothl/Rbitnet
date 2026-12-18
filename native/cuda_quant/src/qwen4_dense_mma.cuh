@@ -98,7 +98,7 @@ void launch_qwen4_dense_mma(QuantKind kind, const uint8_t *weights, size_t strid
         auto *q = reinterpret_cast<Q6Q8ActivationGroup *>(qwen4_dense_storage);
         qwen4_pack_dense<16, Passes><<<pack, 128, 0, stream>>>(input, q, cols / 16, tokens, n);
         if (wide)
-            llama_q6k_mmq_fp32<64, Passes, 1><<<dim3(grid.x, n / 64), 128, 0, stream>>>(
+            llama_q6k_mmq_fp32<64, Passes, 1, true><<<dim3(grid.x, n / 64), 128, 0, stream>>>(
                 weights, stride, q, cols / 16, rows, n, dest);
         else if (medium)
             llama_q6k_mmq_fp32<32, Passes, 1><<<dim3(grid.x, n / 32), 128, 0, stream>>>(
@@ -111,7 +111,7 @@ void launch_qwen4_dense_mma(QuantKind kind, const uint8_t *weights, size_t strid
         qwen4_pack_dense<32, Passes><<<pack, 128, 0, stream>>>(input, q, cols / 32, tokens, n);
         if (kind == QuantKind::Q4_K) {
             if (wide)
-                llama_q4k_mmq_fp32<64, Passes><<<dim3(grid.x, n / 64), 128, 0, stream>>>(
+                llama_q4k_mmq_fp32<64, Passes, 1, true><<<dim3(grid.x, n / 64), 128, 0, stream>>>(
                     weights, stride, q, cols / 32, rows, n, dest);
             else if (medium)
                 llama_q4k_mmq_fp32<32, Passes><<<dim3(grid.x, n / 32), 128, 0, stream>>>(

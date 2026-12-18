@@ -166,13 +166,13 @@ __device__ __forceinline__ uint32_t q6k_mmq_codes(const Q6KMMQHalf &w, unsigned 
     return ((low | (high << 4)) + 0x60606060u) ^ 0x80808080u;
 }
 
-template<unsigned tile, unsigned passes = 2, unsigned splits = q6k_probe_split_count>
+template<unsigned tile, unsigned passes = 2, unsigned splits = q6k_probe_split_count, bool Pipeline = false>
 __global__ void llama_q6k_mmq_fp32(const uint8_t *weights, size_t row_bytes,
     const Q6Q8ActivationGroup *activation, unsigned groups, unsigned rows, unsigned tokens,
     float *output) {
 #if __CUDA_ARCH__ >= 800
     constexpr unsigned rows_per_tile = 64, groups_per_tile = 4, groups_per_block = 16;
-    __shared__ __align__(16) Q6Q8ActivationGroup staged_activations[groups_per_tile * passes * tile];
+    __shared__ __align__(16) Q6Q8ActivationGroup stages[Pipeline ? 2 : 1][groups_per_tile * passes * tile];
 
     const unsigned row_base = blockIdx.x * rows_per_tile, token_base = blockIdx.y * tile;
     const unsigned lane = threadIdx.x % 32, warp = threadIdx.x / 32, sub_lane = lane % 4;
@@ -185,15 +185,25 @@ __global__ void llama_q6k_mmq_fp32(const uint8_t *weights, size_t row_bytes,
     output += size_t(blockIdx.z) * tokens * rows;
     float total[tile / 8][4] = {};
 
+    auto stage = [&](unsigned group) {
+        const unsigned slot = Pipeline ? (group / groups_per_tile) % 2 : 0;
+        stage_mmq_activations<passes, groups_per_tile, tile>(
+            stages[slot], activation, group, token_base, groups, tokens);
+    };
+    if constexpr (Pipeline) stage(first * groups_per_block);
     for (unsigned index = first * 2; index < end * 2; ++index) {
         const auto a = q6k_mmq_half(w0 + size_t(index / 2) * 210, index % 2, sub_lane);
         const auto b = q6k_mmq_half(w1 + size_t(index / 2) * 210, index % 2, sub_lane);
         #pragma unroll
         for (unsigned u = 0; u < 2; ++u) {
-            stage_mmq_activations<passes, groups_per_tile, tile>(
-                staged_activations, activation, index * 8 + u * 4, token_base, groups, tokens);
+            const unsigned group = index * 8 + u * groups_per_tile;
+            const auto *staged_activations = stages[Pipeline ? u : 0];
+            if constexpr (!Pipeline) stage(group);
             __pipeline_wait_prior(0);
             __syncthreads();
+            if constexpr (Pipeline) {
+                if (group + groups_per_tile < end * groups_per_block) stage(group + groups_per_tile);
+            }
             #pragma unroll
             for (unsigned k = 0; k < groups_per_tile; ++k) {
                 const uint32_t a0 = q6k_mmq_codes(a, u, k);
@@ -219,7 +229,7 @@ __global__ void llama_q6k_mmq_fp32(const uint8_t *weights, size_t row_bytes,
                     }
                 }
             }
-            __syncthreads();
+            if constexpr (!Pipeline) __syncthreads();
         }
     }
     #pragma unroll

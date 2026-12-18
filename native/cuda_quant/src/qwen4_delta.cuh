@@ -63,6 +63,38 @@ __global__ void qwen4_delta_pair(float *state, const float *qkv, const float *ga
     }
 }
 
+// Separate the history write from the parallel window reads. Each thread
+// keeps three samples across eight consecutive outputs of the same channel.
+__global__ void qwen4_conv4(const float *input, const float *history, const float *weights,
+    unsigned width, float *activated, unsigned count, unsigned stride) {
+    const unsigned i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= width) return;
+    const unsigned start = blockIdx.y * 8;
+    const auto *window = start ? input + size_t(start - 3) * stride : history;
+    const unsigned step = start ? stride : width;
+    float x = window[i], y = window[step + i], z = window[2 * step + i];
+    const auto *w = weights + 4 * i;
+    #pragma unroll
+    for (unsigned j = 0; j < 8; ++j) {
+        const unsigned t = start + j;
+        if (t >= count) break;
+        const float v = input[size_t(t) * stride + i];
+        float sum = __fadd_rn(0.f, __fmul_rn(x, w[0]));
+        sum = __fadd_rn(sum, __fmul_rn(y, w[1]));
+        sum = __fadd_rn(sum, __fmul_rn(z, w[2]));
+        sum = __fadd_rn(sum, __fmul_rn(v, w[3]));
+        activated[size_t(t) * width + i] = sum / (1.f + expf(-sum));
+        x = y;
+        y = z;
+        z = v;
+    }
+}
+
+__global__ void qwen4_conv_history(const float *last, float *history, unsigned width, unsigned stride) {
+    const unsigned i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i < width) history[blockIdx.y * width + i] = last[blockIdx.y * stride + i];
+}
+
 constexpr unsigned qwen4_resident_tokens = 512;
 
 // The packed projection is private scratch. All value rows of a head
@@ -238,8 +270,17 @@ struct ResidentQwen4Delta {
         };
         project(0, input, mixed);
         project(1, input, beta);
-        qwen_conv_block<true><<<(channels + 255) / 256, 256, 0, launch_stream>>>(mixed,
-            recurrent + state_len(), constants, cfg.conv, channels, activated, count, mixed_stride);
+        if (cfg.conv == 4 && count >= 16) {
+            const unsigned blocks = (channels + 127) / 128;
+            auto *history = recurrent + state_len();
+            qwen4_conv4<<<dim3(blocks, (count + 7) / 8), 128, 0, launch_stream>>>(
+                mixed, history, constants, channels, activated, count, mixed_stride);
+            qwen4_conv_history<<<dim3(blocks, 3), 128, 0, launch_stream>>>(
+                mixed + size_t(count - 3) * mixed_stride, history, channels, mixed_stride);
+        } else {
+            qwen_conv_block<true><<<(channels + 255) / 256, 256, 0, launch_stream>>>(mixed,
+                recurrent + state_len(), constants, cfg.conv, channels, activated, count, mixed_stride);
+        }
         qwen_l2<<<dim3(2 * cfg.num_k, count), 128, 0, launch_stream>>>(
             activated, cfg.head, cfg.epsilon, channels);
         // Head 128 has an exact multiple of eight rows per CTA.

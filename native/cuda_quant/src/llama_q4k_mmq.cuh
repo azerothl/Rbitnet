@@ -66,14 +66,14 @@ __device__ __forceinline__ void q4k_mmq_accumulate(const Q4KMMQFragment &w, uint
 }
 
 // Reuse one Q4_K weight pair and the Q8 activation passes across an output tile.
-template<unsigned tokens_per_tile, unsigned passes = 2, unsigned splits = 1>
+template<unsigned tokens_per_tile, unsigned passes = 2, unsigned splits = 1, bool Pipeline = false>
 __global__ void llama_q4k_mmq_fp32(const uint8_t *weights, size_t row_bytes,
     const Q8ActivationGroup *activation, unsigned groups, unsigned rows,
     unsigned tokens, float *output) {
 #if __CUDA_ARCH__ >= 800
     constexpr unsigned rows_per_tile = 64;
     constexpr unsigned groups_per_tile = 2;
-    __shared__ __align__(16) Q8ActivationGroup staged_activations[passes * tokens_per_tile * groups_per_tile];
+    __shared__ __align__(16) Q8ActivationGroup stages[Pipeline ? 2 : 1][passes * tokens_per_tile * groups_per_tile];
 
     const unsigned row_base = blockIdx.x * rows_per_tile;
     const unsigned token_base = blockIdx.y * tokens_per_tile;
@@ -89,13 +89,23 @@ __global__ void llama_q4k_mmq_fp32(const uint8_t *weights, size_t row_bytes,
         output += size_t(blockIdx.z) * tokens * rows;
     }
 
-    for (unsigned group = first_group; group < end_group; group += groups_per_tile) {
+    auto stage = [&](unsigned group) {
+        const unsigned slot = Pipeline ? (group / groups_per_tile) % 2 : 0;
         stage_mmq_activations<passes, groups_per_tile, tokens_per_tile>(
-            staged_activations, activation, group, token_base, groups, tokens);
+            stages[slot], activation, group, token_base, groups, tokens);
+    };
+    if constexpr (Pipeline) stage(first_group);
+    for (unsigned group = first_group; group < end_group; group += groups_per_tile) {
+        const auto *staged_activations = stages[Pipeline ? (group / groups_per_tile) % 2 : 0];
+        if constexpr (!Pipeline) stage(group);
         const auto w0 = q4k_mmq_load_row(weights + size_t(row_base + row0) * row_bytes, group, sub_lane);
         const auto w1 = q4k_mmq_load_row(weights + size_t(row_base + row1) * row_bytes, group, sub_lane);
         __pipeline_wait_prior(0);
         __syncthreads();
+        // The barrier protects reuse of the other slot two iterations later.
+        if constexpr (Pipeline) {
+            if (group + groups_per_tile < end_group) stage(group + groups_per_tile);
+        }
 
         #pragma unroll
         for (unsigned k = 0; k < groups_per_tile; ++k) {
@@ -111,7 +121,7 @@ __global__ void llama_q4k_mmq_fp32(const uint8_t *weights, size_t row_bytes,
                 }
             }
         }
-        __syncthreads();
+        if constexpr (!Pipeline) __syncthreads();
     }
 
     #pragma unroll
