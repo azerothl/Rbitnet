@@ -51,9 +51,10 @@ __global__ void qwen4_q80_mma(const uint8_t *weights, size_t stride,
     const Q8ActivationGroup *packed, unsigned groups, unsigned rows, unsigned tokens, float *out) {
 #if __CUDA_ARCH__ >= 800
     const unsigned lane = threadIdx.x % 32, sub = lane % 4;
-    const unsigned row = blockIdx.x * 64 + threadIdx.x / 32 * 16 + lane / 4;
+    const unsigned row = (blockIdx.x * blockDim.x + threadIdx.x) / 32 * 16 + lane / 4;
     const unsigned base = blockIdx.y * 16;
     float sums[2][4]{};
+    #pragma unroll 4
     for (unsigned g = 0; g < groups; ++g) {
         const auto *a = weights + min(row, rows - 1) * stride + g * 34;
         const auto *b = weights + min(row + 8, rows - 1) * stride + g * 34;
@@ -100,9 +101,13 @@ void launch_qwen4_dense_mma(QuantKind kind, const uint8_t *weights, size_t strid
         if (kind == QuantKind::Q4_K)
             llama_q4k_mmq_fp32<16, Passes><<<grid, 128, 0, stream>>>(
                 weights, stride, q, cols / 32, rows, n, dest);
-        else
-            qwen4_q80_mma<Passes><<<grid, 128, 0, stream>>>(
+        else {
+            // Narrow hyperconnection matrices have very few row tiles.
+            const unsigned warps = rows <= 512 ? 1 : 4;
+            const dim3 blocks((rows + warps * 16 - 1) / (warps * 16), grid.y);
+            qwen4_q80_mma<Passes><<<blocks, warps * 32, 0, stream>>>(
                 weights, stride, q, cols / 32, rows, n, dest);
+        }
     }
     if (dest != out)
         cudaMemcpyAsync(out, dest, size_t(tokens) * rows * sizeof(float), cudaMemcpyDeviceToDevice, stream);

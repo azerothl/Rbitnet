@@ -69,6 +69,7 @@ __device__ __forceinline__ void qwen4_q8_row(const RbitnetIqCodebooks &tables,
         const unsigned col = Gate ? tile.assignments[i] / 8 : tile.assignments[i];
         cols[i] = packed + col * blocks * 8 + lane / 4;
     }
+    #pragma unroll 2
     for (unsigned b = 0; b < blocks; ++b) {
         const unsigned off = b * iq_block_bytes(Type);
         const auto w = iq_coefficients<Type>(tables, weights + off, lane / 4, lane % 4);

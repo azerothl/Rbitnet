@@ -82,9 +82,10 @@ __global__ void qwen_l2(float *qkv,unsigned head,float epsilon,unsigned stride=0
     float inv=1.0f/sqrtf(fmaxf(sums[0]+sums[1]+sums[2]+sums[3],epsilon));
     for(unsigned i=threadIdx.x;i<head;i+=128)x[i]*=inv;
 }
-template<bool PackedGates=false>
+template<bool PackedGates=false, unsigned Head=0, bool Prepared=false>
 __global__ void qwen_delta_block(float *state,const float *qkv,const float *alpha,const float *beta,
-    const float *dt,const float *a,unsigned head,unsigned num_k,unsigned num_v,float *out,unsigned count) {
+    const float *dt,const float *a,unsigned runtime_head,unsigned num_k,unsigned num_v,float *out,unsigned count) {
+    const unsigned head = Head ? Head : runtime_head;
     unsigned row=(blockIdx.x*blockDim.x+threadIdx.x)/32,lane=threadIdx.x&31;
     if(row>=num_v*head)return;
     unsigned vh=row/head,kh=vh%num_k;
@@ -97,9 +98,16 @@ __global__ void qwen_delta_block(float *state,const float *qkv,const float *alph
     const float *current=qkv+size_t(token)*(2*num_k+num_v)*head;
     const auto gate_offset=size_t(token)*num_v*(PackedGates?2:1);
     const float *al=alpha+gate_offset,*be=beta+gate_offset;
-    float t=al[vh]+dt[vh];
-    float sp=t>35.0f?t:(t<-35.0f?0.0f:log1pf(expf(t)));
-    float decay=expf(sp*a[vh]),b=1.0f/(1.0f+expf(-be[vh]));
+    float decay, b;
+    if constexpr (Prepared) {
+        decay=al[vh];
+        b=be[vh];
+    } else {
+        float t=al[vh]+dt[vh];
+        float sp=t>35.0f?t:(t<-35.0f?0.0f:log1pf(expf(t)));
+        decay=expf(sp*a[vh]);
+        b=1.0f/(1.0f+expf(-be[vh]));
+    }
     float keys[8],queries[8],dot=0;
     // At most 256 keys per row: one warp owns each value row. No state copy.
     #pragma unroll

@@ -2,6 +2,20 @@
 #include "rbitnet_cuda_qwen4_delta.h"
 
 namespace {
+// The packed projection is private scratch. All value rows of a head
+// consume the same two gates in the following recurrence.
+__global__ void qwen4_prepare_delta(float *packed, const float *dt, const float *a,
+    unsigned heads, unsigned count) {
+    const unsigned i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= heads * count) return;
+    const unsigned h = i % heads;
+    float *p = packed + (i / heads) * 2 * heads + h;
+    const float t = p[heads] + dt[h];
+    const float sp = t > 35.f ? t : (t < -35.f ? 0.f : log1pf(expf(t)));
+    p[heads] = expf(sp * a[h]);
+    p[0] = 1.f / (1.f + expf(-p[0]));
+}
+
 template<bool Batched = false>
 __global__ void qwen4_delta_rms_sigmoid(const float *values, const float *z,
     const float *weights, unsigned head, float epsilon, float *output,
@@ -165,8 +179,14 @@ struct ResidentQwen4Delta {
         qwen_l2<<<dim3(2 * cfg.num_k, count), 128, 0, launch_stream>>>(
             activated, cfg.head, cfg.epsilon, channels);
         // One warp owns a value row and preserves the scalar recurrence order.
-        qwen_delta_block<true><<<(values + 3) / 4, 128, 0, launch_stream>>>(recurrent, activated,
-            beta + cfg.num_v, beta, dt, a, cfg.head, cfg.num_k, cfg.num_v, attention, count);
+        if (cfg.head == 128 && count >= 16) {
+            qwen4_prepare_delta<<<(cfg.num_v * count + 127) / 128, 128, 0, launch_stream>>>(
+                beta, dt, a, cfg.num_v, count);
+            qwen_delta_block<true, 128, true><<<(values + 3) / 4, 128, 0, launch_stream>>>(recurrent, activated,
+                beta + cfg.num_v, beta, dt, a, cfg.head, cfg.num_k, cfg.num_v, attention, count);
+        } else
+            qwen_delta_block<true><<<(values + 3) / 4, 128, 0, launch_stream>>>(recurrent, activated,
+                beta + cfg.num_v, beta, dt, a, cfg.head, cfg.num_k, cfg.num_v, attention, count);
         if (output) {
             qwen4_delta_rms_sigmoid<true><<<dim3(cfg.num_v, count), 128, 0, launch_stream>>>(attention,
                 mixed + channels, norm, cfg.head, cfg.epsilon, gated, values, mixed_stride);
