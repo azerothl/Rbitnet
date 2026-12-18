@@ -7,9 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-18
+
 ### Added
 
 - Tagged releases automatically build and verify a portable Windows x64 CUDA ZIP alongside the standard archives. The [Windows CUDA guide](docs/WINDOWS_CUDA.md) covers setup and GPU testing.
+
+- Opt-in Llama CUDA MMQ prefill for Q4_K and Q6_K weights. The [benchmark report](docs/benchmarks/2026-12-17-llama-mmq-234/README.md) includes the tested 1B and 8B profiles, latency measurements and numerical checks.
+
+### Changed
+
+- Llama CUDA reuses packed weights in registers and groups Q8 activations by tile. The opt-in path also accelerates tiled attention and resident decode. Default settings are unchanged.
+- BitNet I2_S reuses activations across AVX2 row panels. Q8_0 CPU prefill also runs faster.
+- The CUDA benchmark checks HTTP and streaming responses for matching text, completion counts and finish reasons before accepting results.
+
+### Fixed
+
+- Qwen3 generation respects end-of-turn tokens.
 
 ## [0.3.0] - 2026-12-12
 
