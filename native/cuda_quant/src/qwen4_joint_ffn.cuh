@@ -5,7 +5,7 @@ namespace {
 constexpr unsigned joint_threads = 256;
 constexpr unsigned joint_warp = 32;
 constexpr unsigned joint_chunk_limit = 32;
-constexpr unsigned resident_joint_chunk_limit = 128;
+constexpr unsigned resident_joint_chunk_limit = qwen4_resident_tokens;
 
 struct JointFfnWorkspace {
     size_t routed_gate_cells, projection_cells, total_cells;

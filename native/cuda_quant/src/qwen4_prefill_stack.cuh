@@ -22,7 +22,7 @@ struct Qwen4PrefillScratch {
         const size_t span = size_t(width) * streams;
         cells = span * tokens;
         work_cells = work_size;
-        const size_t normal_offset = align(cells + 1);
+        const size_t normal_offset = align(cells + 2);
         const size_t projected_offset = normal_offset + align(cells);
         const size_t activated_offset = projected_offset + align(size_t(max_projected) * tokens);
         const size_t gate_offset = activated_offset + align(size_t(max_projected) * tokens);
@@ -30,7 +30,7 @@ struct Qwen4PrefillScratch {
         const size_t injection_offset = mixed_offset + align(size_t(width) * tokens);
         const size_t work_offset = injection_offset + align(size_t(streams) * tokens);
         if (work_size > std::numeric_limits<size_t>::max() / sizeof(float) - work_offset
-            || !qwen4_prefill_stack_buffers.reserve(work_offset + work_size, cells + 1, false)) {
+            || !qwen4_prefill_stack_buffers.reserve(work_offset + work_size, cells + 2, false)) {
             (void)cudaGetLastError();
             return false;
         }
@@ -79,7 +79,7 @@ bool enqueue_qwen4_prefill_layer(const RbitnetQwen4StackLayer &layer,
     } else {
         auto *state = static_cast<ResidentQwen4Attention *>(layer.context);
         state->enqueue_device_chunk(scratch.mixed, cache_only ? nullptr : scratch.mixed,
-            scratch.work, scratch.position, position + tokens, tokens, stream);
+            scratch.work, scratch.position, position + tokens, tokens, stream, scratch.position + 1);
     }
     if (cache_only) return true;
     qwen4_prefill_scatter<<<scatter_grid, 256, 0, stream>>>(
@@ -96,7 +96,7 @@ int qwen4_prefill_stack(const RbitnetQwen4StackLayer *layers, unsigned count, un
     unsigned tokens, const float *residual, float *result,
     const RbitnetQwen4DevicePle *ple, unsigned ple_layer) {
     if (!layers || !count || !residual) return 1;
-    const unsigned max_tokens = ple ? 128 : 32;
+    const unsigned max_tokens = ple ? qwen4_resident_tokens : 32;
     if (count > qwen4_stack_limit || tokens < 2 || tokens > max_tokens) return 3;
     const unsigned width = layers[0].mixers[0].width, streams = layers[0].mixers[0].streams;
     Qwen4DevicePlePlan ple_plan{};
@@ -130,7 +130,7 @@ int qwen4_prefill_stack(const RbitnetQwen4StackLayer *layers, unsigned count, un
             work_cells = std::max(work_cells, delta->chunk_workspace_cells(tokens));
         } else {
             auto *attention = static_cast<ResidentQwen4Attention *>(layer.context);
-            if (!attention->supports_device_chunk(position, tokens, !cache_only)) return 3;
+            if (!attention->supports_device_chunk(position, tokens, !cache_only, true)) return 3;
             work_cells = std::max(work_cells, attention->chunk_workspace_cells(position + tokens, tokens));
         }
         if (!cache_only) {
@@ -158,8 +158,10 @@ int qwen4_prefill_stack(const RbitnetQwen4StackLayer *layers, unsigned count, un
     const size_t bytes = scratch.cells * sizeof(float);
     auto *host = qwen4_prefill_stack_buffers.host;
     std::memcpy(host, residual, bytes);
-    std::memcpy(host + scratch.cells, &position, sizeof(position));
-    if (cudaMemcpyAsync(scratch.residual, host, bytes + sizeof(position),
+    // The second position is used only when a chunk crosses the first KV tile.
+    const unsigned positions[] = {position, attention_tile};
+    std::memcpy(host + scratch.cells, positions, sizeof(positions));
+    if (cudaMemcpyAsync(scratch.residual, host, bytes + sizeof(positions),
             cudaMemcpyHostToDevice, stream) != cudaSuccess) return fail();
     if (ple && !upload_qwen4_device_ple(*ple, ple_plan, qwen4_prefill_ple_buffers.device, stream))
         return fail();

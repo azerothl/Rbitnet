@@ -22,7 +22,7 @@ bool plan_qwen4_device_ple(const RbitnetQwen4DevicePle &d, unsigned tokens,
     Qwen4DevicePlePlan &plan) {
     if (!d.width || d.width > 4096 || !d.streams || d.streams > 32
         || !d.taps || d.taps > 16 || !d.dilation || d.dilation > 16
-        || !tokens || tokens > 128 || !d.norms || !d.conv || !d.embeddings
+        || !tokens || tokens > qwen4_resident_tokens || !d.norms || !d.conv || !d.embeddings
         || !isfinite(d.epsilon) || d.epsilon <= 0.0f
         || !isfinite(d.score_scale) || d.score_scale <= 0.0f) return false;
     const unsigned span = d.width * d.streams;

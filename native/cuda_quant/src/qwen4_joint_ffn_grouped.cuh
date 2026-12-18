@@ -3,7 +3,7 @@
 #include "iquant_reused_gate_up.cuh"
 
 namespace {
-constexpr unsigned grouped_token_limit = 128;
+constexpr unsigned grouped_token_limit = qwen4_resident_tokens;
 constexpr unsigned grouped_max_grid_blocks = 1024;
 constexpr unsigned grouped_expert_limit = 256;
 constexpr unsigned grouped_tile_count_mask = 0xffffu;

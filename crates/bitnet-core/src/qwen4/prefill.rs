@@ -10,7 +10,8 @@ use crate::ggml::load_cuda_quant_library;
 
 const LEGACY_CHUNK_TOKENS: usize = 16;
 pub(super) const MAX_CHUNK_TOKENS: usize = 32;
-pub(super) const MAX_RESIDENT_CHUNK_TOKENS: usize = 128;
+const AUTO_RESIDENT_CHUNK_TOKENS: usize = 128;
+pub(super) const MAX_RESIDENT_CHUNK_TOKENS: usize = 512;
 
 fn cuda_chunk_tokens(auto_wide: bool) -> usize {
     static CAPACITY: OnceLock<usize> = OnceLock::new();
@@ -43,13 +44,27 @@ fn select_chunk_size(
     ple: bool,
 ) -> usize {
     match requested {
-        Some("128") if ple => MAX_RESIDENT_CHUNK_TOKENS,
+        Some("512") if ple => MAX_RESIDENT_CHUNK_TOKENS,
+        Some("256") if ple => 256,
+        Some("128") if ple => AUTO_RESIDENT_CHUNK_TOKENS,
         Some("64") if ple => 64,
         Some("32") => MAX_CHUNK_TOKENS.min(capacity),
         Some("16") => LEGACY_CHUNK_TOKENS.min(capacity),
         Some("8") => 8,
-        None if auto_wide && ple => MAX_RESIDENT_CHUNK_TOKENS,
+        None if auto_wide && ple => AUTO_RESIDENT_CHUNK_TOKENS,
         _ => capacity,
+    }
+}
+
+// Do not fold a short FP32 or scalar tail into a quantized batch.
+// Wider overrides are multiples of the automatic 128-token chunk.
+fn next_chunk_len(remaining: usize, limit: usize) -> usize {
+    let count = remaining.min(limit);
+    let tail = count % AUTO_RESIDENT_CHUNK_TOKENS;
+    if count > AUTO_RESIDENT_CHUNK_TOKENS && tail < LEGACY_CHUNK_TOKENS {
+        count - tail
+    } else {
+        count
     }
 }
 
@@ -81,13 +96,16 @@ impl Model {
         } else {
             1
         };
-        for (index, chunk) in prefix.chunks(chunk_size).enumerate() {
-            let position = index * chunk_size;
+        let mut position = 0;
+        while position < prefix.len() {
+            let len = next_chunk_len(prefix.len() - position, chunk_size);
+            let chunk = &prefix[position..position + len];
             if let &[token] = chunk {
                 self.forward(sequence, token, position, false)?;
             } else {
                 self.prefill_chunk(sequence, chunk, position)?;
             }
+            position += len;
         }
         // The global final prompt token uses the same logits path as decode.
         self.forward(sequence, last, prefix.len(), true)
@@ -227,6 +245,9 @@ impl Model {
             return Ok(false);
         }
         ple.commit_device_chunk(state, prepared);
+        if std::env::var("RBITNET_QWEN4_TRACE_CHUNKS").as_deref() == Ok("1") {
+            eprintln!("QWEN4_RESIDENT start={position} tokens={}", tokens.len());
+        }
         Ok(true)
     }
 }
@@ -266,7 +287,22 @@ impl Block {
 
 #[cfg(test)]
 mod tests {
-    use super::select_chunk_size;
+    use super::{next_chunk_len, select_chunk_size};
+
+    #[test]
+    fn wide_chunks_preserve_short_tails() {
+        for limit in [256, 512] {
+            for base in (128..limit).step_by(128) {
+                for tail in 1..16 {
+                    assert_eq!(next_chunk_len(base + tail, limit), base);
+                    assert_eq!(next_chunk_len(tail, limit), tail);
+                }
+                assert_eq!(next_chunk_len(base + 16, limit), base + 16);
+            }
+            assert_eq!(next_chunk_len(1023, limit), limit);
+            assert_eq!(next_chunk_len(limit - 1, limit), limit - 1);
+        }
+    }
 
     #[test]
     fn wide_chunks_require_resident_ple_and_honor_overrides() {
@@ -276,7 +312,9 @@ mod tests {
         assert_eq!(select_chunk_size(Some("128"), 32, true, false), 32);
         assert_eq!(select_chunk_size(Some("64"), 32, false, true), 64);
         assert_eq!(select_chunk_size(Some("32"), 16, true, true), 16);
-        for size in [8, 16, 32, 64, 128] {
+        assert_eq!(select_chunk_size(Some("512"), 32, true, false), 32);
+        assert_eq!(select_chunk_size(Some("256"), 16, false, false), 16);
+        for size in [8, 16, 32, 64, 128, 256, 512] {
             assert_eq!(
                 select_chunk_size(Some(&size.to_string()), 32, true, true),
                 size

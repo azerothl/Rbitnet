@@ -2,6 +2,8 @@
 #include "rbitnet_cuda_qwen4_delta.h"
 
 namespace {
+constexpr unsigned qwen4_resident_tokens = 512;
+
 // The packed projection is private scratch. All value rows of a head
 // consume the same two gates in the following recurrence.
 __global__ void qwen4_prepare_delta(float *packed, const float *dt, const float *a,
@@ -147,7 +149,7 @@ struct ResidentQwen4Delta {
     }
 
     bool supports_device_chunk(unsigned position, unsigned count) const {
-        return count && count <= 128 && position <= 1048576 - count;
+        return count && count <= qwen4_resident_tokens && position <= 1048576 - count;
     }
 
     // Input/output are token-major rows of cfg.embd floats and may alias.

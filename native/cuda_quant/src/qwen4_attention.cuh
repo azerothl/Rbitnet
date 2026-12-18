@@ -38,11 +38,12 @@ struct ResidentQwen4Attention {
 
     float *io(unsigned count) const { return scratch + chunk_workspace_cells(cfg.capacity, count); }
 
-    bool supports_device_chunk(unsigned start, unsigned count, bool produce_output) const {
-        if (!count || count > 128 || start >= cfg.capacity || count > cfg.capacity - start) return false;
-        // Mixing the dense and split kernel within one chunk would change the
-        // softmax reduction for its early rows at the tile boundary.
-        return !produce_output || start >= attention_tile || start + count <= attention_tile;
+    bool supports_device_chunk(unsigned start, unsigned count, bool produce_output,
+        bool has_tile_position = false) const {
+        if (!count || count > qwen4_resident_tokens || start >= cfg.capacity
+            || count > cfg.capacity - start) return false;
+        return !produce_output || has_tile_position || start >= attention_tile
+            || start + count <= attention_tile;
     }
 
     bool reserve_scratch(unsigned count) {
@@ -99,7 +100,8 @@ struct ResidentQwen4Attention {
     // The caller owns validation, synchronization and filled. Work is separate
     // and 16-byte aligned.
     void enqueue_device_chunk(const float *input, float *output, float *work,
-        const unsigned *device_position, unsigned length, unsigned count, cudaStream_t launch_stream) const {
+        const unsigned *device_position, unsigned length, unsigned count, cudaStream_t launch_stream,
+        const unsigned *tile_position = nullptr) const {
         const unsigned qs = query_width(), ks = kv_width();
         float *q_full = work + aligned_queries(count);
         float *q = q_full + size_t(2 * qs) * count;
@@ -126,12 +128,19 @@ struct ResidentQwen4Attention {
 
         // The softmax for row t reads only [0, position + t], even though the
         // whole chunk was already copied to the cache.
-        if (length > attention_tile) {
-            launch_split_attention(kv, cache_v, q, device_position, cfg.kv_heads, cfg.heads, cfg.head_dim,
-                0, cfg.scale, length, count, v + size_t(ks) * count, work, launch_stream);
-        } else {
-            resident_attention<<<dim3(cfg.heads, count), 128, length * sizeof(float), launch_stream>>>(kv,
-                cache_v, q, device_position, cfg.kv_heads, cfg.heads, cfg.head_dim, 0, cfg.scale, work);
+        // Preserve the per-row reduction used by smaller chunks. Only split
+        // the attention launches, leaving projections and FFN at full width.
+        const unsigned start = length - count;
+        const unsigned dense = start < attention_tile ? std::min(count, attention_tile - start) : 0;
+        if (dense) {
+            resident_attention<<<dim3(cfg.heads, dense), 128, (start + dense) * sizeof(float), launch_stream>>>(
+                kv, cache_v, q, device_position, cfg.kv_heads, cfg.heads, cfg.head_dim, 0, cfg.scale, work);
+        }
+        if (dense < count) {
+            const size_t offset = size_t(dense) * qs;
+            launch_split_attention(kv, cache_v, q + offset, dense ? tile_position : device_position,
+                cfg.kv_heads, cfg.heads, cfg.head_dim, 0, cfg.scale, length, count - dense,
+                v + size_t(ks) * count, work + offset, launch_stream);
         }
         qwen_attention_gate<<<dim3((qs + 255) / 256, count), 256, 0, launch_stream>>>(work, q_full,
             cfg.heads, cfg.head_dim, 1);
