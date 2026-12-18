@@ -241,22 +241,41 @@ class Server:
         if stream:
             first = None
             fragments = []
+            done = False
+            finish_reason = None
             with requests.post(self.base + endpoint, json=body, stream=True, timeout=(10, 600)) as response:
                 response.raise_for_status()
                 for line in response.iter_lines(chunk_size=1):
                     line = line.decode("utf-8")
-                    if not line or line == "data: [DONE]":
+                    if not line:
+                        continue
+                    if self.engine == "rbitnet" and done:
+                        raise RuntimeError("Unexpected SSE data after [DONE]")
+                    if line == "data: [DONE]":
+                        done = True
                         continue
                     item = json.loads(line[6:] if line.startswith("data: ") else line)
                     if "error" in item:
                         raise RuntimeError(str(item["error"]))
-                    piece = (item.get("response", "") + item.get("thinking", "")) if self.engine == "ollama" else (item.get("content", "") if self.engine == "llama.cpp" else item.get("choices", [{}])[0].get("delta", {}).get("content", ""))
+                    if self.engine == "ollama":
+                        piece = item.get("response", "") + item.get("thinking", "")
+                    elif self.engine == "llama.cpp":
+                        piece = item.get("content", "")
+                    else:
+                        choice = item["choices"][0]
+                        if finish_reason is not None:
+                            raise RuntimeError("Unexpected SSE choice after finish_reason")
+                        finish_reason = choice.get("finish_reason")
+                        piece = choice.get("delta", {}).get("content", "")
                     if piece:
                         if first is None:
                             first = time.perf_counter() - start
                         fragments.append(piece)
-            return {"first_content_ms": first * 1000 if first is not None else None,
-                    "wall_ms": (time.perf_counter() - start) * 1000, "text": "".join(fragments)}
+            result = {"first_content_ms": first * 1000 if first is not None else None,
+                      "wall_ms": (time.perf_counter() - start) * 1000, "text": "".join(fragments)}
+            if self.engine == "rbitnet":
+                result.update(done=done, finish_reason=finish_reason)
+            return result
         raw = http(self.base + endpoint, body, timeout=600)
         wall = (time.perf_counter() - start) * 1000
         if "error" in raw:
@@ -278,6 +297,7 @@ class Server:
             delta = lambda key: after.get(key, 0) - before.get(key, 0)
             result = {"text": raw["choices"][0]["message"]["content"], "prompt_tokens": raw["usage"]["prompt_tokens"],
                       "completion_tokens": raw["usage"]["completion_tokens"],
+                      "finish_reason": raw["choices"][0].get("finish_reason"),
                       "prefill_ms": delta("rbitnet_inference_prefill_ms_sum"),
                       "decode_ms": delta("rbitnet_inference_decode_ms_sum"),
                       "engine_ttft_ms": delta("rbitnet_inference_ttft_ms_sum")}
