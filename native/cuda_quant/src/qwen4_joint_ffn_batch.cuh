@@ -105,34 +105,57 @@ __global__ void qwen4_batch_routed_down(const RbitnetIqCodebooks *codebooks,
     }
 }
 
-// Reuse a Q8 weight row across four tokens without changing the order
-// of the dot products. The final tile reads a valid row for inactive lanes.
-template<bool Gate>
-__global__ void qwen4_shared_four(const uint8_t *weights, const uint8_t *up,
+// Four Q8 rows share each activation read. Gate/up use matching rows
+// from separate banks, down uses adjacent rows in the same bank.
+template<bool Gate, unsigned N>
+__global__ void qwen4_shared_pair(const uint8_t *weights, const uint8_t *up,
     size_t row_bytes, const float *inputs, JointBatchWorkspace ws, float *outputs, unsigned tokens) {
-    const unsigned row = blockIdx.x * 4 + threadIdx.x / 32;
-    const unsigned first = blockIdx.y * 4;
-    const float *x[4];
-    float sum[4]{};
-    [[maybe_unused]] float u[4]{};
-    #pragma unroll
-    for (unsigned t = 0; t < 4; ++t) {
-        const unsigned id = min(first + t, tokens - 1);
-        x[t] = Gate ? inputs + id * 2048 : ws.activation(id);
+    const unsigned row = (blockIdx.x * 4 + threadIdx.x / 32) * (Gate ? 2 : 4);
+    const unsigned lane = threadIdx.x % 32, first = blockIdx.y * N;
+    const unsigned j = (lane % 8) * 4;
+    const auto *a = weights + size_t(row) * row_bytes;
+    const auto *b = Gate ? up + size_t(row) * row_bytes : a + row_bytes;
+    float sums[4][N]{};
+    #pragma unroll 2
+    for (unsigned block = lane / 8; block < (Gate ? 64 : 16); block += 4) {
+        float w[4][4];
+        #pragma unroll
+        for (unsigned r = 0; r < 4; ++r) {
+            const auto *base = (r % 2 ? b : a) + (r / 2) * (Gate ? 1 : 2) * row_bytes + block * 34;
+            const float scale = fp16_bits_to_f32(iq_halfword<true>(base));
+            const unsigned word = load_q6k_probe_word(base + 2 + j);
+            #pragma unroll
+            for (unsigned k = 0; k < 4; ++k)
+                w[r][k] = scale * float(int8_t(word >> (8 * k)));
+        }
+        #pragma unroll
+        for (unsigned t = 0; t < N; ++t) {
+            const unsigned id = min(first + t, tokens - 1);
+            const float *x = Gate ? inputs + id * 2048 : ws.activation(id);
+            const float4 v = *reinterpret_cast<const float4 *>(x + block * 32 + j);
+            #pragma unroll
+            for (unsigned k = 0; k < 4; ++k) {
+                const float f = k == 0 ? v.x : k == 1 ? v.y : k == 2 ? v.z : v.w;
+                #pragma unroll
+                for (unsigned r = 0; r < 4; ++r)
+                    sums[r][t] = fmaf(w[r][k], f, sums[r][t]);
+            }
+        }
     }
-    const size_t offset = size_t(row) * row_bytes;
-    quant_row_dots<QuantKind::Q8_0, 4>(weights + offset, x, Gate ? 2048 : 512, sum);
-    if constexpr (Gate) quant_row_dots<QuantKind::Q8_0, 4>(up + offset, x, 2048, u);
-    if (threadIdx.x % 32) return;
+    const unsigned id = first + lane / (32 / N);
     #pragma unroll
-    for (unsigned t = 0; t < 4; ++t) {
-        const unsigned id = first + t;
-        if (id >= tokens) break;
+    for (unsigned pair = 0; pair < 2; ++pair) {
+        const float x = qwen4_tile_sum<N>(sums[2 * pair]);
+        const float y = qwen4_tile_sum<N>(sums[2 * pair + 1]);
+        if (lane % (32 / N) || id >= tokens) continue;
         if constexpr (Gate)
-            ws.activation(id)[row] = (sum[t] / (1.0f + expf(-sum[t]))) * u[t];
-        else
-            outputs[id * 2048 + row] = __fadd_rn(ws.routed(id)[row],
-                __fmul_rn(ws.scores(id)[256], sum[t]));
+            ws.activation(id)[row + pair] = (x / (1.0f + expf(-x))) * y;
+        else {
+            const float weight = ws.scores(id)[256];
+            const unsigned r = row + 2 * pair;
+            outputs[id * 2048 + r] = __fadd_rn(ws.routed(id)[r], __fmul_rn(weight, x));
+            outputs[id * 2048 + r + 1] = __fadd_rn(ws.routed(id)[r + 1], __fmul_rn(weight, y));
+        }
     }
 }
 
@@ -393,11 +416,12 @@ bool enqueue_qwen4_joint_batch(const RbitnetQwen4FfnDescriptor &descriptor,
 
     // Shared intermediates overwrite the completed routed gate/up workspace.
     if (q8 && c.shared_hidden == 512 && tokens >= 16) {
-        const unsigned tiles_y = (tokens + 3) / 4;
-        qwen4_shared_four<true><<<dim3(128, tiles_y), 128, 0, stream>>>(
+        constexpr unsigned tile = 8;
+        const unsigned tiles_y = (tokens + tile - 1) / tile;
+        qwen4_shared_pair<true, tile><<<dim3(64, tiles_y), 128, 0, stream>>>(
             static_cast<const uint8_t *>(m[5].weights), static_cast<const uint8_t *>(m[6].weights),
             m[5].row_bytes, inputs, workspace, outputs, tokens);
-        qwen4_shared_four<false><<<dim3(512, tiles_y), 128, 0, stream>>>(
+        qwen4_shared_pair<false, tile><<<dim3(128, tiles_y), 128, 0, stream>>>(
             static_cast<const uint8_t *>(m[7].weights), nullptr, m[7].row_bytes,
             inputs, workspace, outputs, tokens);
         return cudaGetLastError() == cudaSuccess;

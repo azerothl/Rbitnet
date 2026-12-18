@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // The caller supplies the HC-mixed activation and applies the HC residual.
 #include "rbitnet_cuda_qwen4_attention.h"
+#include "qwen4_flash.cuh"
 
 namespace {
 struct ResidentQwen4Attention {
@@ -132,15 +133,30 @@ struct ResidentQwen4Attention {
         // the attention launches, leaving projections and FFN at full width.
         const unsigned start = length - count;
         const unsigned dense = start < attention_tile ? std::min(count, attention_tile - start) : 0;
-        if (dense) {
+        constexpr unsigned group = 8;
+        const bool flash = cfg.head_dim == 256 && (cfg.heads / cfg.kv_heads) % group == 0;
+        if (flash && dense >= 16) {
+            qwen4_flash_partials<group, true><<<dim3(cfg.heads / group, 1, dense), 128, 0, launch_stream>>>(
+                kv, cache_v, q, device_position, cfg.kv_heads, cfg.heads, cfg.scale, 1, work);
+        } else if (dense) {
             resident_attention<<<dim3(cfg.heads, dense), 128, (start + dense) * sizeof(float), launch_stream>>>(
                 kv, cache_v, q, device_position, cfg.kv_heads, cfg.heads, cfg.head_dim, 0, cfg.scale, work);
         }
         if (dense < count) {
             const size_t offset = size_t(dense) * qs;
-            launch_split_attention<true>(kv, cache_v, q + offset, dense ? tile_position : device_position,
-                cfg.kv_heads, cfg.heads, cfg.head_dim, 0, cfg.scale, length, count - dense,
-                v + size_t(ks) * count, work + offset, launch_stream);
+            const unsigned queries = count - dense;
+            const auto *pos = dense ? tile_position : device_position;
+            float *scratch_kv = v + size_t(ks) * count;
+            if (flash && queries >= 16) {
+                const unsigned parts = (length + attention_tile - 1) / attention_tile;
+                qwen4_flash_partials<group><<<dim3(cfg.heads / group, parts, queries), 128, 0, launch_stream>>>(
+                    kv, cache_v, q + offset, pos, cfg.kv_heads, cfg.heads, cfg.scale, parts, scratch_kv);
+                attention_merge<<<dim3(cfg.heads, queries), 128, parts * sizeof(float), launch_stream>>>(
+                    scratch_kv, cfg.heads, cfg.head_dim, parts, work + offset);
+            } else {
+                launch_split_attention<true>(kv, cache_v, q + offset, pos, cfg.kv_heads, cfg.heads,
+                    cfg.head_dim, 0, cfg.scale, length, queries, scratch_kv, work + offset, launch_stream);
+            }
         }
         qwen_attention_gate<<<dim3((qs + 255) / 256, count), 256, 0, launch_stream>>>(work, q_full,
             cfg.heads, cfg.head_dim, 1);
