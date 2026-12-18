@@ -273,6 +273,10 @@ impl Ple {
 
     /// Gather a tentative chunk. Only a successful native stack publishes the
     /// updated token predecessors and convolution cursor via commit.
+    pub(super) fn device_available(&self) -> bool {
+        self.device.is_some()
+    }
+
     pub(super) fn prepare_device_chunk(
         &self,
         state: &mut PleState,

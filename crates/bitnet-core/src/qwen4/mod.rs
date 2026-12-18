@@ -729,3 +729,46 @@ impl ModelExecutor for Executor {
         }))
     }
 }
+
+// Compare separate processes since the native dispatch settings are cached.
+#[test]
+#[ignore = "requires both Qwen4 GGUF shards, tokenizer and a CUDA GPU"]
+fn qwen4_prefill_digest() -> Result<()> {
+    use sha2::{Digest, Sha256};
+
+    let file = std::env::var("RBITNET_TEST_GGUF").expect("set RBITNET_TEST_GGUF");
+    let path = Path::new(&file);
+    let archive = Arc::new(GgufArchive::mmap_path(path)?);
+    let tokenizer =
+        LoadedPromptTokenizer::from_path_for_gguf(&resolve_tokenizer_path(path)?, &archive)?;
+    let model = Model::load(path, archive, BackendKind::Hybrid)?;
+    let mut hash = Sha256::new();
+    let mut positions = 0;
+    for prompt in [
+        "Write a Python module to track books, loans and overdue fees. Explain all invariants. ",
+        "Résume les observations du journal de bord et compare les mesures de température. ",
+    ] {
+        let ids = tokenizer.encode_ids(&prompt.repeat(100), true)?;
+        for n in [16, 32, 33, 64, 128, 129, 130, 256, 513, 1024] {
+            let mut seq = model.new_sequence(n + 2);
+            let mut logits = model.prefill(&mut seq, &ids[..n])?;
+            for step in 0..3 {
+                if step != 0 {
+                    let pos = n + step - 1;
+                    logits = model.forward(&mut seq, ids[pos], pos, true)?;
+                }
+                assert!(!logits.is_empty() && logits.iter().all(|x| x.is_finite()));
+                for x in &logits {
+                    hash.update(x.to_le_bytes());
+                }
+                positions += 1;
+            }
+        }
+    }
+    let digest = format!("{:x}", hash.finalize());
+    eprintln!("QWEN4_LOGITS positions={positions} sha256={digest}");
+    if let Ok(expected) = std::env::var("RBITNET_TEST_QWEN4_SHA256") {
+        assert_eq!(digest, expected);
+    }
+    Ok(())
+}

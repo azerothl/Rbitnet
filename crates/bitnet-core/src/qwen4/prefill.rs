@@ -12,7 +12,7 @@ const LEGACY_CHUNK_TOKENS: usize = 16;
 pub(super) const MAX_CHUNK_TOKENS: usize = 32;
 pub(super) const MAX_RESIDENT_CHUNK_TOKENS: usize = 128;
 
-fn cuda_chunk_tokens() -> usize {
+fn cuda_chunk_tokens(auto_wide: bool) -> usize {
     static CAPACITY: OnceLock<usize> = OnceLock::new();
     let capacity = *CAPACITY.get_or_init(|| {
         type Capacity = unsafe extern "C" fn() -> u32;
@@ -26,15 +26,31 @@ fn cuda_chunk_tokens() -> usize {
             .unwrap_or(LEGACY_CHUNK_TOKENS)
             .clamp(LEGACY_CHUNK_TOKENS, MAX_CHUNK_TOKENS)
     });
-    let requested = match std::env::var("RBITNET_QWEN4_CUDA_CHUNK_TOKENS").as_deref() {
-        Ok("64") if cuda_segment::prefill_ple_available() => return 64,
-        Ok("128") if cuda_segment::prefill_ple_available() => return MAX_RESIDENT_CHUNK_TOKENS,
-        Ok("8") => 8,
-        Ok("16") => LEGACY_CHUNK_TOKENS,
-        Ok("32") => MAX_CHUNK_TOKENS,
+    let requested = std::env::var("RBITNET_QWEN4_CUDA_CHUNK_TOKENS");
+    let wide = auto_wide && std::env::var_os("RBITNET_QWEN4_CUDA_GROUPED_EXPERTS").is_none();
+    select_chunk_size(
+        requested.as_deref().ok(),
+        capacity,
+        wide,
+        cuda_segment::prefill_ple_available(),
+    )
+}
+
+fn select_chunk_size(
+    requested: Option<&str>,
+    capacity: usize,
+    auto_wide: bool,
+    ple: bool,
+) -> usize {
+    match requested {
+        Some("128") if ple => MAX_RESIDENT_CHUNK_TOKENS,
+        Some("64") if ple => 64,
+        Some("32") => MAX_CHUNK_TOKENS.min(capacity),
+        Some("16") => LEGACY_CHUNK_TOKENS.min(capacity),
+        Some("8") => 8,
+        None if auto_wide && ple => MAX_RESIDENT_CHUNK_TOKENS,
         _ => capacity,
-    };
-    requested.min(capacity)
+    }
 }
 
 impl Model {
@@ -51,7 +67,17 @@ impl Model {
             && self.blocks.iter().any(|block| {
                 block.attn_mix.cuda_chunk_available() || block.ffn_mix.cuda_chunk_available()
             }) {
-            cuda_chunk_tokens()
+            // Larger chunks share expert weights across more routed tokens.
+            // A refused resident stack falls back to 32-token chunks below.
+            cuda_chunk_tokens(
+                self.width == 2048
+                    && self.blocks.len() == 40
+                    && self.ple.as_ref().is_some_and(Ple::device_available)
+                    && self
+                        .cuda
+                        .as_ref()
+                        .is_some_and(|cuda| cuda.expert_layers == self.blocks.len()),
+            )
         } else {
             1
         };
@@ -235,5 +261,26 @@ impl Block {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::select_chunk_size;
+
+    #[test]
+    fn wide_chunks_require_resident_ple_and_honor_overrides() {
+        assert_eq!(select_chunk_size(None, 32, true, true), 128);
+        assert_eq!(select_chunk_size(None, 32, false, true), 32);
+        assert_eq!(select_chunk_size(None, 16, true, false), 16);
+        assert_eq!(select_chunk_size(Some("128"), 32, true, false), 32);
+        assert_eq!(select_chunk_size(Some("64"), 32, false, true), 64);
+        assert_eq!(select_chunk_size(Some("32"), 16, true, true), 16);
+        for size in [8, 16, 32, 64, 128] {
+            assert_eq!(
+                select_chunk_size(Some(&size.to_string()), 32, true, true),
+                size
+            );
+        }
     }
 }

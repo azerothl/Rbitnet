@@ -214,7 +214,7 @@ bool enqueue_qwen4_joint_batch(const RbitnetQwen4FfnDescriptor &descriptor,
     const auto *routed_down = static_cast<const uint8_t *>(m[4].weights);
     static const bool narrow_down = [] {
         const char *warps = std::getenv("RBITNET_QWEN4_CUDA_GROUPED_DOWN_WARPS");
-        return warps && std::strcmp(warps, "4") == 0;
+        return warps ? std::strcmp(warps, "4") == 0 : qwen4_configured_grouped_mode().automatic;
     }();
 #define RBITNET_QWEN4_BATCH_DOWN(id) \
     case id: \

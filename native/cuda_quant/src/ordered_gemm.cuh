@@ -135,7 +135,7 @@ void launch_qwen4_prompt_projection(QuantKind kind, const uint8_t *weights, size
     }();
     static const bool wide_token_tile=[] {
         const char *tile=std::getenv("RBITNET_QWEN4_CUDA_DENSE_TOKEN_TILE");
-        return tile && std::strcmp(tile,"8")==0;
+        return tile ? std::strcmp(tile,"8")==0 : !std::getenv("RBITNET_QWEN4_CUDA_GROUPED_EXPERTS");
     }();
     static const bool narrow_cta=[] {
         const char *warps=std::getenv("RBITNET_QWEN4_CUDA_DENSE_WARPS");

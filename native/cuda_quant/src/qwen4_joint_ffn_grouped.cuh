@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Optional grouping of the routed FFN's actual token/slot assignments.
+// Grouping of the routed FFN's actual token/slot assignments.
 #include "iquant_reused_gate_up.cuh"
 
 namespace {
@@ -11,17 +11,17 @@ constexpr unsigned grouped_fused_gate_up_flag = 1u << 17;
 
 struct Qwen4GroupedMode {
     unsigned tile;
-    bool gate, down;
+    bool gate, down, automatic;
 };
 
 Qwen4GroupedMode qwen4_configured_grouped_mode() {
     static const Qwen4GroupedMode configured = [] {
         const char *enabled = std::getenv("RBITNET_QWEN4_CUDA_GROUPED_EXPERTS");
-        if (!enabled || std::strcmp(enabled, "1") != 0) return Qwen4GroupedMode{};
+        if (enabled && std::strcmp(enabled, "1") != 0) return Qwen4GroupedMode{};
         const char *tile = std::getenv("RBITNET_QWEN4_CUDA_GROUPED_EXPERT_TILE");
         const char *stage = std::getenv("RBITNET_QWEN4_CUDA_GROUPED_EXPERT_STAGE");
         const char *fused = std::getenv("RBITNET_QWEN4_CUDA_GROUPED_FUSED_GATE_UP");
-        unsigned tile_mode = 4;
+        unsigned tile_mode = !enabled && !tile ? 8 : 4;
         if (tile && std::strcmp(tile, "2") == 0) tile_mode = 2;
         if (tile && std::strcmp(tile, "8") == 0) tile_mode = 8;
         if (fused && std::strcmp(fused, "1") == 0) tile_mode |= grouped_fused_gate_up_flag;
@@ -29,14 +29,21 @@ Qwen4GroupedMode qwen4_configured_grouped_mode() {
             tile_mode,
             !stage || std::strcmp(stage, "down") != 0,
             !stage || std::strcmp(stage, "gate") != 0,
+            !enabled,
         };
     }();
     return configured;
 }
 
 Qwen4GroupedMode qwen4_grouped_mode(const RbitnetQwen4JointFfnConfig &config, unsigned tokens) {
+    const auto mode = qwen4_configured_grouped_mode();
+    // Only auto-select the measured 35B-A3B layout. Tiny tails rarely
+    // reuse an expert enough to pay for scheduling and a second reduction.
+    if (mode.automatic && (tokens < 16 || config.width != 2048 || config.routed_hidden != 512
+        || config.shared_hidden != 512 || config.experts != 256 || config.selected != 8))
+        return {};
     return tokens >= 2 && tokens <= grouped_token_limit && config.width <= 32768
-        && config.routed_hidden <= 65536 ? qwen4_configured_grouped_mode() : Qwen4GroupedMode{};
+        && config.routed_hidden <= 65536 ? mode : Qwen4GroupedMode{};
 }
 
 unsigned qwen4_grouped_grid_blocks(unsigned rows, unsigned tokens) {
