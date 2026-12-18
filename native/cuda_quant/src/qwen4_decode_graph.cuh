@@ -2,11 +2,50 @@
 // Only the kernel chain is captured. Uploads (including the current position)
 // and downloads retain the synchronous stack API and its host lifetimes.
 namespace {
-struct Qwen4DecodeGraph {
+struct Qwen4Graph {
     cudaGraphExec_t exec = nullptr;
     std::vector<uint64_t> key;
-    ~Qwen4DecodeGraph() { if (exec) cudaGraphExecDestroy(exec); }
+    ~Qwen4Graph() { if (exec) cudaGraphExecDestroy(exec); }
 };
+
+void qwen4_graph_experts(std::vector<uint64_t> &key, const RbitnetQwen4FfnDescriptor &f) {
+    const auto &c = f.config;
+    uint32_t bits;
+    std::memcpy(&bits, &c.expert_scale, sizeof(bits));
+    key.insert(key.end(), {c.width, c.routed_hidden, c.shared_hidden, c.experts, c.selected, bits});
+    for (const auto &m : f.matrices)
+        key.insert(key.end(), {reinterpret_cast<uintptr_t>(m.weights), m.row_bytes, m.type, m.cols, m.rows});
+    key.push_back(reinterpret_cast<uintptr_t>(f.codebooks));
+    key.push_back(reinterpret_cast<uintptr_t>(f.router_bias));
+}
+
+template<class Enqueue>
+bool qwen4_launch_graph(Qwen4Graph &graph, const std::vector<uint64_t> &key,
+    cudaStream_t stream, Enqueue enqueue, const char *label, unsigned position, bool greedy) {
+    static const bool trace = std::getenv("RBITNET_QWEN4_TRACE_GRAPHS") != nullptr;
+    if (graph.key != key) {
+        if (graph.exec) cudaGraphExecDestroy(graph.exec);
+        graph.exec = nullptr;
+        graph.key = key;
+        cudaGraph_t captured = nullptr;
+        if (cudaStreamBeginCapture(stream, cudaStreamCaptureModeThreadLocal) == cudaSuccess) {
+            const bool ok = enqueue();
+            const auto end = cudaStreamEndCapture(stream, &captured);
+            if (ok && end == cudaSuccess &&
+                cudaGraphInstantiate(&graph.exec, captured, 0) != cudaSuccess)
+                graph.exec = nullptr;
+            if (captured) cudaGraphDestroy(captured);
+        }
+        if (trace) std::fprintf(stderr, "%s %s pos=%u greedy=%d\n",
+            label, graph.exec ? "capture" : "fallback", position, int(greedy));
+        if (!graph.exec) (void)cudaGetLastError();
+    } else if (trace && graph.exec) {
+        std::fprintf(stderr, "%s replay pos=%u\n", label, position);
+    }
+    // Never retry a failed launch, which could apply a recurrent step twice.
+    if (!graph.exec) return enqueue();
+    return cudaGraphLaunch(graph.exec, stream) == cudaSuccess;
+}
 
 template<class Enqueue>
 bool qwen4_decode_graph(const RbitnetQwen4StackLayer *layers, unsigned count,
@@ -14,7 +53,7 @@ bool qwen4_decode_graph(const RbitnetQwen4StackLayer *layers, unsigned count,
     const Qwen4HeadBuffers &buffers, cudaStream_t stream, Enqueue enqueue) {
     // At most two adjacent KV grids per worker, including the last prompt
     // token when generation begins on a tile boundary.
-    static thread_local Qwen4DecodeGraph cache[2];
+    static thread_local Qwen4Graph cache[2];
     static thread_local std::vector<uint64_t> key;
     const unsigned grid = position / attention_tile;
     auto &graph = cache[grid % 2];
@@ -54,36 +93,8 @@ bool qwen4_decode_graph(const RbitnetQwen4StackLayer *layers, unsigned count,
             key.push_back(static_cast<ResidentQwen4Delta *>(l.context)->graph_id);
         }
         for (const auto &h : l.mixers) hyper(h);
-        const auto &f = l.experts;
-        const auto &c = f.config;
-        key.insert(key.end(), {c.width, c.routed_hidden, c.shared_hidden, c.experts, c.selected});
-        scalar(c.expert_scale);
-        for (const auto &m : f.matrices) matrix(m);
-        ptr(f.codebooks);
-        ptr(f.router_bias);
+        qwen4_graph_experts(key, l.experts);
     }
-    static const bool trace = std::getenv("RBITNET_QWEN4_TRACE_GRAPHS") != nullptr;
-    if (graph.key != key) {
-        if (graph.exec) cudaGraphExecDestroy(graph.exec);
-        graph.exec = nullptr;
-        graph.key = key;
-        cudaGraph_t captured = nullptr;
-        if (cudaStreamBeginCapture(stream, cudaStreamCaptureModeThreadLocal) == cudaSuccess) {
-            const bool ok = enqueue();
-            const auto end = cudaStreamEndCapture(stream, &captured);
-            if (ok && end == cudaSuccess &&
-                cudaGraphInstantiate(&graph.exec, captured, 0) != cudaSuccess)
-                graph.exec = nullptr;
-            if (captured) cudaGraphDestroy(captured);
-        }
-        if (trace) std::fprintf(stderr, "QWEN4_GRAPH %s pos=%u greedy=%d\n",
-            graph.exec ? "capture" : "fallback", position, int(head.greedy));
-        if (!graph.exec) (void)cudaGetLastError();
-    } else if (trace && graph.exec) {
-        std::fprintf(stderr, "QWEN4_GRAPH replay pos=%u\n", position);
-    }
-    // Never retry a failed launch, which could apply a recurrent step twice.
-    if (!graph.exec) return enqueue();
-    return cudaGraphLaunch(graph.exec, stream) == cudaSuccess;
+    return qwen4_launch_graph(graph, key, stream, enqueue, "QWEN4_GRAPH", position, head.greedy);
 }
 }

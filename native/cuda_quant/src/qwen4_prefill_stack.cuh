@@ -62,7 +62,7 @@ __global__ void qwen4_prefill_scatter(float *residual, const float *mixed, const
 
 bool enqueue_qwen4_prefill_layer(const RbitnetQwen4StackLayer &layer,
     const Qwen4PrefillLayer &plan, const Qwen4PrefillScratch &scratch, unsigned position,
-    unsigned tokens, bool cache_only, cudaStream_t stream) {
+    unsigned tokens, bool cache_only, unsigned index, cudaStream_t stream) {
     const unsigned width = layer.mixers[0].width, streams = layer.mixers[0].streams;
     const dim3 scatter_grid((width * streams + 255) / 256, tokens);
     auto hyper = [&](unsigned index) {
@@ -85,8 +85,27 @@ bool enqueue_qwen4_prefill_layer(const RbitnetQwen4StackLayer &layer,
     qwen4_prefill_scatter<<<scatter_grid, 256, 0, stream>>>(
         scratch.residual, scratch.mixed, scratch.injection, width, streams);
     hyper(1);
-    if (enqueue_joint_ffn_chunk(layer.experts, plan.ffn, scratch.mixed, scratch.mixed,
-            scratch.work, scratch.work_cells * sizeof(float), stream) != 0) return false;
+    auto enqueue = [&] {
+        return enqueue_joint_ffn_chunk(layer.experts, plan.ffn, scratch.mixed, scratch.mixed,
+            scratch.work, scratch.work_cells * sizeof(float), stream) == 0;
+    };
+    static const bool graphs = [] {
+        const auto *v = std::getenv("RBITNET_QWEN4_CUDA_PREFILL_GRAPHS");
+        return v && !std::strcmp(v, "1");
+    }();
+    // Only the batched FFN is independent of sequence state and KV position.
+    // Keep a full chunk and its one-token-short tail per layer and worker.
+    if (graphs && tokens >= 128 && plan.ffn.workspace_stride) {
+        static thread_local Qwen4Graph cache[qwen4_stack_limit][2];
+        static thread_local std::vector<uint64_t> key;
+        key.clear();
+        key.insert(key.end(), {tokens, plan.ffn.workspace_stride, plan.ffn.intermediate_cells,
+            reinterpret_cast<uintptr_t>(scratch.mixed), reinterpret_cast<uintptr_t>(scratch.work),
+            reinterpret_cast<uintptr_t>(qwen4_lookup_iq(layer.experts.codebooks))});
+        qwen4_graph_experts(key, layer.experts);
+        if (!qwen4_launch_graph(cache[index][tokens % 2], key, stream, enqueue,
+                "QWEN4_PREFILL_GRAPH", position, false)) return false;
+    } else if (!enqueue()) return false;
     qwen4_prefill_scatter<<<scatter_grid, 256, 0, stream>>>(
         scratch.residual, scratch.mixed, scratch.injection, width, streams);
     return true;
@@ -169,7 +188,7 @@ int qwen4_prefill_stack(const RbitnetQwen4StackLayer *layers, unsigned count, un
         if (ple && i == ple_layer && !enqueue_qwen4_device_ple(*ple, ple_plan, scratch.residual,
                 qwen4_prefill_ple_buffers.device, tokens, stream)) return fail();
         if (!enqueue_qwen4_prefill_layer(layers[i], plans[i], scratch, position, tokens,
-                !result && i + 1 == count, stream)) return fail();
+                !result && i + 1 == count, i, stream)) return fail();
     }
     if (cudaGetLastError() != cudaSuccess
         || (result && cudaMemcpyAsync(host, scratch.residual, bytes, cudaMemcpyDeviceToHost, stream)

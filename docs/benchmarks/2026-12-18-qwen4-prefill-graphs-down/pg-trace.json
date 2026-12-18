@@ -1,0 +1,50 @@
+[
+  {
+    "chunk": "QWEN4_RESIDENT start=0 tokens=511",
+    "capture": 39
+  },
+  {
+    "chunk": "QWEN4_RESIDENT start=0 tokens=512",
+    "capture": 39
+  },
+  {
+    "chunk": "QWEN4_RESIDENT start=512 tokens=511",
+    "capture": 39
+  },
+  {
+    "chunk": "QWEN4_RESIDENT start=0 tokens=512",
+    "capture": 39
+  },
+  {
+    "chunk": "QWEN4_RESIDENT start=512 tokens=512",
+    "replay": 39
+  },
+  {
+    "chunk": "QWEN4_RESIDENT start=1024 tokens=511",
+    "replay": 39
+  },
+  {
+    "chunk": "QWEN4_RESIDENT start=0 tokens=511",
+    "replay": 39
+  },
+  {
+    "chunk": "QWEN4_RESIDENT start=0 tokens=512",
+    "replay": 39
+  },
+  {
+    "chunk": "QWEN4_RESIDENT start=512 tokens=511",
+    "replay": 39
+  },
+  {
+    "chunk": "QWEN4_RESIDENT start=0 tokens=512",
+    "replay": 39
+  },
+  {
+    "chunk": "QWEN4_RESIDENT start=512 tokens=512",
+    "replay": 39
+  },
+  {
+    "chunk": "QWEN4_RESIDENT start=1024 tokens=511",
+    "replay": 39
+  }
+]

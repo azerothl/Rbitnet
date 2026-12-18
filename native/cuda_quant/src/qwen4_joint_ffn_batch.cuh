@@ -388,7 +388,7 @@ bool enqueue_qwen4_joint_batch(const RbitnetQwen4FfnDescriptor &descriptor,
             qwen4_expert_mma<id, false, true><<<1024, 128, 0, stream>>>( \
                 descriptor.codebooks, routed_down, nullptr, q8, workspace, tile_count, \
                 reinterpret_cast<const Qwen4MmqTile *>(tiles), lut); \
-        } else if (paired_mma && pipeline && !((reinterpret_cast<uintptr_t>(routed_down)) & 3u)) { \
+        } else if (paired_mma && pipeline && !(reinterpret_cast<uintptr_t>(routed_down) & 15u)) { \
             if (mma32) qwen4_expert_mma<id, false, false, true><<<1024, 128, 0, stream>>>( \
                 descriptor.codebooks, routed_down, nullptr, q8, workspace, tile_count + 1, qwen4_long_tiles(tiles)); \
             qwen4_expert_mma<id, false, false, true><<<1024, 128, 0, stream>>>( \
