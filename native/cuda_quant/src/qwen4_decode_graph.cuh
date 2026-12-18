@@ -50,7 +50,7 @@ bool qwen4_launch_graph(Qwen4Graph &graph, const std::vector<uint64_t> &key,
 template<class Enqueue>
 bool qwen4_decode_graph(const RbitnetQwen4StackLayer *layers, unsigned count,
     unsigned position, const Qwen4LayerScratch &scratch, const Qwen4HeadPlan &head,
-    const Qwen4HeadBuffers &buffers, cudaStream_t stream, Enqueue enqueue) {
+    const Qwen4HeadBuffers &buffers, cudaStream_t stream, Enqueue enqueue, bool automatic) {
     // At most two adjacent KV grids per worker, including the last prompt
     // token when generation begins on a tile boundary.
     static thread_local Qwen4Graph cache[2];
@@ -94,6 +94,15 @@ bool qwen4_decode_graph(const RbitnetQwen4StackLayer *layers, unsigned count,
         }
         for (const auto &h : l.mixers) hyper(h);
         qwen4_graph_experts(key, l.experts);
+    }
+    // Check once per new graph, never on the hot replay path. Remember
+    // refusals for this key so a low-memory worker uses direct launches.
+    if (automatic && graph.key != key
+        && (!tf32_prefill_supported() || qwen4_free_mib() < 512)) {
+        if (graph.exec) cudaGraphExecDestroy(graph.exec);
+        graph.exec = nullptr;
+        graph.key = key;
+        return enqueue();
     }
     return qwen4_launch_graph(graph, key, stream, enqueue, "QWEN4_GRAPH", position, head.greedy);
 }

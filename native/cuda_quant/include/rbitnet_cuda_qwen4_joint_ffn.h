@@ -35,6 +35,10 @@ RBITNET_CUDA_API int rbitnet_cuda_qwen4_joint_ffn(
     const RbitnetIqCodebooks *codebooks, const float *router_bias, const float *input,
     void *workspace, size_t workspace_bytes, float *output, void *stream);
 
+// Begin a synchronous resident prompt on this thread. Returns the recommended
+// MMA chunk size or zero for legacy settings. Call with zero at prompt end.
+RBITNET_CUDA_API unsigned rbitnet_cuda_qwen4_auto_prefill(unsigned begin);
+
 // Maximum chunk size supported by this library's Qwen4 prefill kernels.
 RBITNET_CUDA_API unsigned rbitnet_cuda_qwen4_prefill_chunk_capacity(void);
 

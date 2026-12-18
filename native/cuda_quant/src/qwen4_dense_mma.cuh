@@ -11,7 +11,7 @@ Qwen4DenseMode qwen4_dense_mode() {
         if (v && !std::strcmp(v, "2")) return Qwen4DenseMode::Refine;
         return Qwen4DenseMode::Off;
     }();
-    return mode;
+    return qwen4_auto_mma ? Qwen4DenseMode::All : mode;
 }
 
 constexpr unsigned qwen4_mma_tile = 16;

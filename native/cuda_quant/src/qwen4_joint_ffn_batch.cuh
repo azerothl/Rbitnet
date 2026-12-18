@@ -291,18 +291,20 @@ bool enqueue_qwen4_joint_batch(const RbitnetQwen4FfnDescriptor &descriptor,
         const auto *v = std::getenv("RBITNET_QWEN4_CUDA_EXPERT_MMA");
         return v && !std::strcmp(v, "1");
     }();
-    const bool expert_mma = use_q8 && request_mma && tf32_prefill_supported();
+    const bool expert_mma = use_q8 && (qwen4_auto_mma || request_mma) && tf32_prefill_supported();
     const auto *lut = expert_mma && qwen4_q8_mode() == Qwen4Q8Mode::Both
         ? qwen4_lookup_iq(descriptor.codebooks) : nullptr;
-    static const bool pipeline = [] {
+    static const bool manual_pipeline = [] {
         const auto *v = std::getenv("RBITNET_QWEN4_CUDA_IQ_PIPELINE");
         return v && !std::strcmp(v, "1");
     }();
-    static const unsigned mma_width = [] {
+    static const unsigned manual_mma_width = [] {
         const auto *v = std::getenv("RBITNET_QWEN4_CUDA_MMA_TILE");
         if (v && !std::strcmp(v, "32")) return 32u;
         return v && !std::strcmp(v, "16") ? 16u : 8u;
     }();
+    const bool pipeline = qwen4_auto_mma || manual_pipeline;
+    const unsigned mma_width = qwen4_auto_mma ? 32u : manual_mma_width;
     const bool paired_mma = expert_mma && qwen4_q8_mode() == Qwen4Q8Mode::Both
         && (mma_width >= 16 || lut);
     const bool mma32 = paired_mma && !lut && mma_width == 32 && tokens >= mma32_min_tokens;

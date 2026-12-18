@@ -27,7 +27,7 @@ Qwen4Q8Mode qwen4_q8_mode() {
         if (v && !std::strcmp(v, "down")) return Qwen4Q8Mode::Down;
         return Qwen4Q8Mode::Off;
     }();
-    return mode;
+    return qwen4_auto_mma ? Qwen4Q8Mode::Both : mode;
 }
 
 bool qwen4_use_q8(const RbitnetQwen4JointFfnConfig &c, Qwen4GroupedMode mode) {

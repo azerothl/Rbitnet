@@ -13,7 +13,37 @@ pub(super) const MAX_CHUNK_TOKENS: usize = 32;
 const AUTO_RESIDENT_CHUNK_TOKENS: usize = 128;
 pub(super) const MAX_RESIDENT_CHUNK_TOKENS: usize = 512;
 
-fn cuda_chunk_tokens(auto_wide: bool) -> usize {
+type AutoPrefill = unsafe extern "C" fn(u32) -> u32;
+
+// The native override is thread-local. Keep the guard on this thread even
+// across cancellation and early returns from the synchronous prompt loop.
+#[derive(Default)]
+struct AutoPrompt(Option<AutoPrefill>, std::marker::PhantomData<*mut ()>);
+
+impl Drop for AutoPrompt {
+    fn drop(&mut self) {
+        if let Some(reset) = self.0 {
+            unsafe { reset(0) };
+        }
+    }
+}
+
+fn manual_mma_setting(present: impl Fn(&str) -> bool) -> bool {
+    [
+        "RBITNET_QWEN4_CUDA_MMQ",
+        "RBITNET_QWEN4_CUDA_MMQ_TILE",
+        "RBITNET_QWEN4_CUDA_MMQ_SHARED",
+        "RBITNET_QWEN4_CUDA_DENSE_MMA",
+        "RBITNET_QWEN4_CUDA_EXPERT_MMA",
+        "RBITNET_QWEN4_CUDA_MMA_TILE",
+        "RBITNET_QWEN4_CUDA_IQ_PIPELINE",
+        "RBITNET_QWEN4_CUDA_IQ_PREPACK",
+    ]
+    .into_iter()
+    .any(present)
+}
+
+fn cuda_chunk_tokens(auto_wide: bool, guard: &mut AutoPrompt) -> usize {
     static CAPACITY: OnceLock<usize> = OnceLock::new();
     let capacity = *CAPACITY.get_or_init(|| {
         type Capacity = unsafe extern "C" fn() -> u32;
@@ -29,6 +59,22 @@ fn cuda_chunk_tokens(auto_wide: bool) -> usize {
     });
     let requested = std::env::var("RBITNET_QWEN4_CUDA_CHUNK_TOKENS");
     let wide = auto_wide && std::env::var_os("RBITNET_QWEN4_CUDA_GROUPED_EXPERTS").is_none();
+    if wide
+        && cuda_segment::prefill_ple_available()
+        && !manual_mma_setting(|name| std::env::var_os(name).is_some())
+    {
+        if let Some(begin) = load_cuda_quant_library().and_then(|lib| unsafe {
+            lib.get::<AutoPrefill>(b"rbitnet_cuda_qwen4_auto_prefill\0")
+                .ok()
+                .map(|f| *f)
+        }) {
+            guard.0 = Some(begin);
+            let tokens = unsafe { begin(1) };
+            if requested.is_err() && matches!(tokens, 128 | 256 | 512) {
+                return tokens as usize;
+            }
+        }
+    }
     select_chunk_size(
         requested.as_deref().ok(),
         capacity,
@@ -78,6 +124,7 @@ impl Model {
             Ok("1") => prefix.len() > 1,
             _ => prefix.len() >= LEGACY_CHUNK_TOKENS,
         };
+        let mut guard = AutoPrompt::default();
         let chunk_size = if enabled
             && self.blocks.iter().any(|block| {
                 block.attn_mix.cuda_chunk_available() || block.ffn_mix.cuda_chunk_available()
@@ -92,6 +139,7 @@ impl Model {
                         .cuda
                         .as_ref()
                         .is_some_and(|cuda| cuda.expert_layers == self.blocks.len()),
+                &mut guard,
             )
         } else {
             1
@@ -107,6 +155,7 @@ impl Model {
             }
             position += len;
         }
+        drop(guard);
         // The global final prompt token uses the same logits path as decode.
         self.forward(sequence, last, prefix.len(), true)
     }
@@ -301,7 +350,19 @@ impl Block {
 
 #[cfg(test)]
 mod tests {
-    use super::{next_chunk_len, select_chunk_size};
+    use super::{manual_mma_setting, next_chunk_len, select_chunk_size};
+
+    #[test]
+    fn explicit_mma_settings_preserve_manual_dispatch() {
+        for key in ["MMQ", "DENSE_MMA", "EXPERT_MMA", "IQ_PIPELINE", "MMA_TILE"] {
+            assert!(manual_mma_setting(
+                |name| name == format!("RBITNET_QWEN4_CUDA_{key}")
+            ));
+        }
+        assert!(!manual_mma_setting(
+            |name| name == "RBITNET_QWEN4_CUDA_GRAPHS"
+        ));
+    }
 
     #[test]
     fn wide_chunks_preserve_short_tails() {
