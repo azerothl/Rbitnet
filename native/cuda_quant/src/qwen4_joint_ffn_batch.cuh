@@ -269,6 +269,10 @@ bool enqueue_qwen4_joint_batch(const RbitnetQwen4FfnDescriptor &descriptor,
     const bool expert_mma = use_q8 && request_mma && tf32_prefill_supported();
     const auto *lut = expert_mma && qwen4_q8_mode() == Qwen4Q8Mode::Both
         ? qwen4_lookup_iq(descriptor.codebooks) : nullptr;
+    static const bool pipeline = [] {
+        const auto *v = std::getenv("RBITNET_QWEN4_CUDA_IQ_PIPELINE");
+        return v && !std::strcmp(v, "1");
+    }();
     static const unsigned mma_width = [] {
         const auto *v = std::getenv("RBITNET_QWEN4_CUDA_MMA_TILE");
         if (v && !std::strcmp(v, "32")) return 32u;
@@ -320,6 +324,12 @@ bool enqueue_qwen4_joint_batch(const RbitnetQwen4FfnDescriptor &descriptor,
             qwen4_expert_mma<id, true, true><<<1024, 128, 0, stream>>>( \
                 descriptor.codebooks, routed_gate, routed_up, q8, workspace, tile_count, \
                 reinterpret_cast<const Qwen4MmqTile *>(tiles), lut); \
+        } else if (paired_mma && pipeline && !((reinterpret_cast<uintptr_t>(routed_gate) | reinterpret_cast<uintptr_t>(routed_up)) & 3u)) { \
+            if (mma32) qwen4_expert_mma<id, true, false, true><<<1024, 128, 0, stream>>>( \
+                descriptor.codebooks, routed_gate, routed_up, q8, workspace, tile_count + 1, qwen4_long_tiles(tiles)); \
+            qwen4_expert_mma<id, true, false, true><<<1024, 128, 0, stream>>>( \
+                descriptor.codebooks, routed_gate, routed_up, q8, workspace, tile_count, \
+                reinterpret_cast<const Qwen4MmqTile *>(tiles)); \
         } else if (paired_mma) { \
             if (mma32) qwen4_expert_mma<id, true><<<1024, 128, 0, stream>>>( \
                 descriptor.codebooks, routed_gate, routed_up, q8, workspace, tile_count + 1, qwen4_long_tiles(tiles)); \
@@ -378,6 +388,12 @@ bool enqueue_qwen4_joint_batch(const RbitnetQwen4FfnDescriptor &descriptor,
             qwen4_expert_mma<id, false, true><<<1024, 128, 0, stream>>>( \
                 descriptor.codebooks, routed_down, nullptr, q8, workspace, tile_count, \
                 reinterpret_cast<const Qwen4MmqTile *>(tiles), lut); \
+        } else if (paired_mma && pipeline && !((reinterpret_cast<uintptr_t>(routed_down)) & 3u)) { \
+            if (mma32) qwen4_expert_mma<id, false, false, true><<<1024, 128, 0, stream>>>( \
+                descriptor.codebooks, routed_down, nullptr, q8, workspace, tile_count + 1, qwen4_long_tiles(tiles)); \
+            qwen4_expert_mma<id, false, false, true><<<1024, 128, 0, stream>>>( \
+                descriptor.codebooks, routed_down, nullptr, q8, workspace, tile_count, \
+                reinterpret_cast<const Qwen4MmqTile *>(tiles)); \
         } else if (paired_mma) { \
             if (mma32) qwen4_expert_mma<id, false><<<1024, 128, 0, stream>>>( \
                 descriptor.codebooks, routed_down, nullptr, q8, workspace, tile_count + 1, qwen4_long_tiles(tiles)); \

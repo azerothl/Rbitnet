@@ -385,7 +385,7 @@ __device__ __forceinline__ void qwen4_iq_mma_step(const RbitnetIqCodebooks &tabl
 #endif
 }
 
-template<unsigned Type, bool Gate, bool Prepack = false, typename Tile>
+template<unsigned Type, bool Gate, bool Prepack = false, bool Pipeline = false, typename Tile>
 __global__ void qwen4_expert_mma(const RbitnetIqCodebooks *tables, const uint8_t *weights,
     const uint8_t *up, const Qwen4Q8Block *packed, JointBatchWorkspace ws,
     const unsigned *count, const Tile *tiles, const Qwen4SignedIQ *lut = nullptr) {
@@ -393,14 +393,54 @@ __global__ void qwen4_expert_mma(const RbitnetIqCodebooks *tables, const uint8_t
     constexpr unsigned rows = Gate ? 512 : 2048, blocks = Gate ? 8 : 2;
     constexpr unsigned stride = blocks * iq_block_bytes(Type);
     const unsigned lane = threadIdx.x % 32, sub = lane % 4;
+    constexpr unsigned groups = sizeof(tiles->assignments) / sizeof(tiles->assignments[0]) / 8;
+    constexpr unsigned bytes = iq_block_bytes(Type);
+    // Each GGUF block starts on alternating 4-byte and 2-byte boundaries.
+    // Read the adjacent halfword within the same pair for aligned copies.
+    static_assert(bytes % 4 == 2 && blocks % 2 == 0);
+    constexpr unsigned pitch = bytes + 2;
+    constexpr unsigned bank = 64 * pitch;
+    struct Stage {
+        Qwen4Q8Block activation[groups * 64];
+        uint8_t iq[bank * (Gate ? 2 : 1)];
+    };
+    __shared__ __align__(16) uint8_t storage[Pipeline ? 2 * sizeof(Stage) : 1];
+    auto *stages = reinterpret_cast<Stage *>(storage);
     for (unsigned work = blockIdx.x; work < *count * (rows / 64); work += gridDim.x) {
         const auto tile = tiles[work / (rows / 64)];
         const unsigned row = (work % (rows / 64)) * 64 + threadIdx.x / 32 * 16 + lane / 4;
         const size_t off = (size_t(tile.expert) * rows + row) * stride;
-        constexpr unsigned groups = sizeof(tile.assignments) / sizeof(tile.assignments[0]) / 8;
         float g[4 * groups]{}, u[4 * groups]{};
+        auto stage = [&](unsigned block) {
+            auto &dst = stages[block % 2];
+            const unsigned local = row % 64;
+            const size_t base = off - local * stride + block * bytes - 2 * (block % 2);
+            for (unsigned i = threadIdx.x * 4; i < bank; i += 128 * 4) {
+                const size_t src = base + (i / pitch) * stride + i % pitch;
+                __pipeline_memcpy_async(dst.iq + i, weights + src, 4);
+                if constexpr (Gate) __pipeline_memcpy_async(dst.iq + bank + i, up + src, 4);
+            }
+            constexpr unsigned pieces = 8 * sizeof(Qwen4Q8Block) / 8;
+            for (unsigned i = threadIdx.x; i < groups * 8 * pieces; i += 128) {
+                const unsigned col = tile.assignments[i / pieces] / (Gate ? 8 : 1);
+                const auto *src = packed + (col * blocks + block) * 8;
+                __pipeline_memcpy_async(reinterpret_cast<uint8_t *>(dst.activation) + i * 8,
+                    reinterpret_cast<const uint8_t *>(src) + (i % pieces) * 8, 8);
+            }
+            __pipeline_commit();
+        };
+        if constexpr (Pipeline) stage(0);
         for (unsigned block = 0; block < blocks; ++block) {
-            const size_t offset = off + block * iq_block_bytes(Type);
+            const size_t offset = off + block * bytes;
+            const auto *w = weights + offset;
+            const auto *other = Gate ? up + offset : nullptr;
+            if constexpr (Pipeline) {
+                __pipeline_wait_prior(0);
+                __syncthreads();
+                if (block + 1 < blocks) stage(block + 1);
+                w = stages[block % 2].iq + (row % 64) * pitch + 2 * (block % 2);
+                if constexpr (Gate) other = w + bank;
+            }
             #pragma unroll 2
             for (unsigned k = 0; k < 16; ++k) {
                 int x[groups];
@@ -408,14 +448,16 @@ __global__ void qwen4_expert_mma(const RbitnetIqCodebooks *tables, const uint8_t
                 #pragma unroll
                 for (unsigned n = 0; n < groups; ++n) {
                     const unsigned col = tile.assignments[n * 8 + lane / 4] / (Gate ? 8 : 1);
-                    const auto &v = packed[(col * blocks + block) * 8 + k / 2];
+                    const auto &v = Pipeline
+                        ? stages[block % 2].activation[(n * 8 + lane / 4) * 8 + k / 2]
+                        : packed[(col * blocks + block) * 8 + k / 2];
                     x[n] = v.packed[sub + 4 * (k % 2)];
                     d0[n] = __shfl_sync(0xffffffffu, v.scale, sub * 8);
                     d1[n] = __shfl_sync(0xffffffffu, v.scale, sub * 8 + 4);
                 }
-                qwen4_iq_mma_step<Type, Prepack, groups>(*tables, lut, weights + offset, stride, k, x, d0, d1, g);
+                qwen4_iq_mma_step<Type, Prepack, groups>(*tables, lut, w, Pipeline ? pitch : stride, k, x, d0, d1, g);
                 if constexpr (Gate)
-                    qwen4_iq_mma_step<Type, Prepack, groups>(*tables, lut, up + offset, stride, k, x, d0, d1, u);
+                    qwen4_iq_mma_step<Type, Prepack, groups>(*tables, lut, other, Pipeline ? pitch : stride, k, x, d0, d1, u);
             }
         }
         #pragma unroll
