@@ -846,8 +846,7 @@ static int llama_prefill_impl(void *context,const float *embeddings,unsigned pos
             && (count == 64 || full_quantized_block) && probe->scratch_groups >= size_t(c.embd / 32) * count * 2;
         const bool mmq_layer = mmq_input && (r->q4k_mmq_layers & layer_bit);
         auto mmq_pack = [&](const float *input) {
-            const unsigned groups = c.embd / 32 * count;
-            pack_q4k_probe_input<2><<<(groups + 3) / 4, 128, 0, r->stream>>>(input, probe->scratch, groups);
+            launch_pack_mmq<32, 2>(input, probe->scratch, c.embd, count, r->stream);
         };
         auto mmq = [&](const RbitnetLlamaMatrix &m, float *output) {
             launch_llama_q4k_mmq(m, probe->scratch, count, r->q4k_mmq_tile, output, r->stream);
