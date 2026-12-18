@@ -112,10 +112,26 @@ def measure(server, fixtures, repetitions, *, mmq=False):
         raise ValueError(f"Unknown MMQ profile: {mmq}")
 
     def request(case, count, stream=False):
-        before = server.metrics() if mmq else None
+        before = server.metrics() if server.engine == "rbitnet" else None
         row = server.request(case, count, stream=stream)
+        if before is None:
+            return row
+
+        # Rbitnet's SSE chunks carry text, not token counts. Read counters
+        # outside the timed interval and only attribute a single cold call.
+        after = server.metrics()
+        calls = after["rbitnet_inference_calls_total"] - before["rbitnet_inference_calls_total"]
+        tokens = after["rbitnet_completion_tokens_total"] - before["rbitnet_completion_tokens_total"]
+        hits = after["rbitnet_core_prefix_cache_hits_total"] - before["rbitnet_core_prefix_cache_hits_total"]
+        expected = count if stream else row["completion_tokens"]
+        if calls != 1 or tokens != expected or hits:
+            raise RuntimeError(f"Unaligned Rbitnet counters: {calls} calls, {tokens}/{expected} tokens, {hits} prefix hits")
+        if stream:
+            if not row["done"] or row["finish_reason"] not in ("stop", "length"):
+                raise RuntimeError("Incomplete Rbitnet SSE response: expected finish_reason followed by [DONE]")
+            row["completion_tokens"] = int(tokens)
         if mmq:
-            row["mmq_counts"] = validate_mmq(len(case["token_ids"]), before, server.metrics(), profile=mmq)
+            row["mmq_counts"] = validate_mmq(len(case["token_ids"]), before, after, profile=mmq)
         return row
 
     request(fixtures[0], 64)
@@ -138,8 +154,14 @@ def measure(server, fixtures, repetitions, *, mmq=False):
             raise RuntimeError("The SSE response contained no text")
         first_content.append(stream["first_content_ms"])
         row["sse_text_matches"] = stream["text"] == text
-        if mmq and not row["sse_text_matches"]:
-            raise RuntimeError("MMQ response differs between HTTP and SSE")
+        if server.engine == "rbitnet":
+            if not row["sse_text_matches"] or stream["finish_reason"] != row["finish_reason"]:
+                raise RuntimeError("Rbitnet text or finish reason differs between HTTP and SSE")
+            row["sse_done"] = stream["done"]
+            row["sse_finish_reason"] = stream["finish_reason"]
+            row["sse_completion_tokens"] = stream["completion_tokens"]
+            if mmq:
+                row["sse_mmq_counts"] = stream["mmq_counts"]
     return {"summary": summarize(rows, first_content), "requests": rows, "ttft_ms": first_content}
 
 
