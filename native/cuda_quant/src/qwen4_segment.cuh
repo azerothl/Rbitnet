@@ -261,17 +261,21 @@ static int qwen4_layer_stack(const RbitnetQwen4StackLayer *layers, unsigned coun
         if (head) head_buffers.enqueue(*head, scratch.residual, stream);
         return cudaGetLastError() == cudaSuccess;
     };
-    static const bool graphs = [] {
+    static const int graph_mode = [] {
         const auto *v = std::getenv("RBITNET_QWEN4_CUDA_GRAPHS");
-        return v && !std::strcmp(v, "1");
+        return v ? int(!std::strcmp(v, "1")) : -1;
     }();
+    const bool automatic = graph_mode < 0 && qwen4_auto_enabled() && width == 2048
+        && streams == 4 && layers[0].experts.config.experts == 256
+        && layers[0].experts.config.selected == 8 && layers[0].experts.config.routed_hidden == 512;
+    const bool graphs = graph_mode == 1 || automatic;
     // Before the split-KV threshold dynamic shared memory changes every step.
     // A one-off logits call at the end of a KV tile cannot reuse its
     // graph on the next step. Avoid instantiating the whole stack for it.
     if (graphs && head && position >= attention_tile
         && (head->greedy || (position + 1) % attention_tile != 0)) {
         if (!qwen4_decode_graph(layers, count, position, scratch, *head, head_buffers,
-                stream, enqueue)) return fail();
+                stream, enqueue, automatic)) return fail();
     } else if (!enqueue()) return fail();
     if (head) {
         if (!head_buffers.download(*head, result, token, stream)) return fail();

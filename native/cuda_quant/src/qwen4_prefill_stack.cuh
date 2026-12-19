@@ -99,7 +99,7 @@ bool enqueue_qwen4_prefill_layer(const RbitnetQwen4StackLayer &layer,
         static thread_local Qwen4Graph cache[qwen4_stack_limit][2];
         static thread_local std::vector<uint64_t> key;
         key.clear();
-        key.insert(key.end(), {tokens, plan.ffn.workspace_stride, plan.ffn.intermediate_cells,
+        key.insert(key.end(), {tokens, unsigned(qwen4_auto_mma), plan.ffn.workspace_stride, plan.ffn.intermediate_cells,
             reinterpret_cast<uintptr_t>(scratch.mixed), reinterpret_cast<uintptr_t>(scratch.work),
             reinterpret_cast<uintptr_t>(qwen4_lookup_iq(layer.experts.codebooks))});
         qwen4_graph_experts(key, layer.experts);

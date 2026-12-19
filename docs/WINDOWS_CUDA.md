@@ -55,6 +55,36 @@ and the [NVIDIA CUDA license](https://docs.nvidia.com/cuda/eula/index.html).
 
 ## Qwen4 35B A3B
 
+### Automatic profile (after v0.3.2)
+
+Use the hybrid backend with a matching server and native CUDA library.
+Leave Qwen4 tuning variables unset. For the 40-layer, width-2048 model with
+device PLE and all expert layers resident, the server checks the compiled
+SM80+ kernel image and available device memory once per batched prompt.
+These initial thresholds were tested on a 16 GB RTX 4080 SUPER.
+
+| Free VRAM | Automatic prefill |
+| --- | --- |
+| 960 MiB or more | INT8 MMA, 512 tokens |
+| 768 to 959 MiB | INT8 MMA, 256 tokens |
+| 640 to 767 MiB | INT8 MMA, 128 tokens |
+| Below 640 MiB or unavailable | Previous non-MMA defaults |
+
+Activation quantization can change output as memory pressure varies between
+requests. Set `RBITNET_QWEN4_CUDA_AUTO=0` to restore the previous defaults.
+Manual MMQ, MMA, IQ or grouped expert settings retain manual prefill dispatch.
+An explicit chunk size overrides the automatic size. Older libraries without
+the profile entry point keep their existing behavior.
+
+Decode graphs are independent. Eligible Qwen4 stacks use them at split
+attention positions when the SM80+ image is available and at least 512 MiB
+is free before a new capture. Capture refusal uses direct launches.
+`RBITNET_QWEN4_CUDA_GRAPHS=0` or `1` overrides this decision. Prefill graphs
+remain opt-in. Set `RBITNET_QWEN4_TRACE_CHUNKS=1` and
+`RBITNET_QWEN4_TRACE_GRAPHS=1` for diagnostic output.
+
+### Manual profile
+
 For v0.3.2, open PowerShell in the extracted CUDA archive and set
 `RBITNET_MODEL` to the first GGUF shard and `RBITNET_TOKENIZER` to tokenizer.json.
 The following optional profile was tested on a 16 GB RTX 4080 SUPER with

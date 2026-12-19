@@ -745,6 +745,7 @@ int rbitnet_cuda_attention_step(void *context,const float *q,const float *k,cons
 
 #include "prefill_quant.cuh"
 #include "llama_resident.cuh"
+#include "qwen4_auto.cuh"
 #include "ordered_gemm.cuh"
 
 extern "C" int rbitnet_cuda_split_attention_check(const float *k,const float *v,const float *q,
