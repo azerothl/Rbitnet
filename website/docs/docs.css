@@ -67,7 +67,7 @@
   position: relative;
   z-index: 1;
   display: grid;
-  grid-template-columns: 1fr;
+  grid-template-columns: minmax(0, 1fr);
   gap: 1.5rem;
   padding: 1.25rem clamp(1.25rem, 4vw, 3rem) 3rem;
   max-width: 72rem;
@@ -116,6 +116,7 @@
 }
 
 .docs-article {
+  overflow-wrap: anywhere;
   max-width: 48rem;
 }
 
