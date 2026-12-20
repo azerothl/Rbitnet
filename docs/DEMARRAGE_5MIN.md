@@ -1,5 +1,7 @@
 # Démarrage en 5 minutes (Rbitnet)
 
+Pour Qwen4 35B A3B sous Windows, utilisez [l’archive CUDA](WINDOWS_CUDA.md) avec `RBITNET_BACKEND=hybrid`. Depuis la v0.3.3, le moteur adapte les réglages au GPU et à la mémoire disponible. Pour conserver les anciens réglages, utilisez `RBITNET_QWEN4_CUDA_AUTO=0`.
+
 > Guide **secondaire** en français. La doc et le site sont en **anglais** par défaut :
 > [GET_STARTED.md](GET_STARTED.md) · [site docs](../website/docs/).
 

@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Rbitnet — pure Rust GGUF inference, native-first</title>
-  <meta name="description" content="Rbitnet (Rabbit + bit): pure-Rust GGUF inference and an OpenAI-compatible HTTP server. Native BitNet path. Version 0.2.0 adds CUDA Llama serving and session restore." />
+  <meta name="description" content="Rbitnet (Rabbit + bit): pure-Rust GGUF inference and an OpenAI-compatible HTTP server. Native BitNet path. Version 0.3.3 selects CUDA settings automatically for Qwen4 35B A3B." />
   <meta property="og:title" content="Rbitnet" />
   <meta property="og:description" content="Pure Rust GGUF inference, native-first — Rabbit + bit." />
   <meta property="og:image" content="assets/brand/rbitnet-hero-atmosphere.png" />
@@ -37,7 +37,7 @@
   <main id="top">
     <section class="hero" aria-labelledby="brand-title">
       <div class="hero-copy">
-        <p class="eyebrow mono">v0.2.0 · rabbit + bit</p>
+        <p class="eyebrow mono">v0.3.3 · rabbit + bit</p>
         <h1 id="brand-title" class="brand-title">Rbitnet</h1>
         <p class="lede">
           Pure-Rust GGUF inference — OpenAI-compatible API, native BitNet path, no external engine at runtime.
@@ -85,29 +85,28 @@
     </section>
 
     <section id="news" class="section section-news">
-      <h2>What's new in 0.2.0</h2>
+      <h2>What's new in 0.3.3</h2>
       <p class="section-lede">
-        Released 8 October 2026. The everyday path is unchanged: install, download a GGUF, <code>rbitnet serve</code>.
-        The new pieces are opt-in and aimed at an NVIDIA GPU.
+        Running Qwen4 35B A3B on NVIDIA? The hybrid backend now checks your GPU and free memory before choosing how to process a prompt.
       </p>
       <ul class="news-list">
         <li>
-          <span class="news-k">CUDA Llama serving</span>
-          <span>Several chat requests can share GPU projections. Turn on continuous batching and fused multi-seq. Live per-token streaming is a separate opt-in.</span>
+          <span class="news-k">Adaptive batches</span>
+          <span>On eligible GPUs, INT8 Tensor Cores process up to 512 tokens at once. With less free VRAM, Rbitnet uses smaller batches or falls back to standard prefill.</span>
         </li>
         <li>
-          <span class="news-k">Prompt restore</span>
-          <span>Llama and Qwen prefixes can sit in RAM, then on disk. A measured Llama 3.2 1B prompt returned in tens of milliseconds instead of a full recompute.</span>
+          <span class="news-k">CUDA Graphs</span>
+          <span>During generation, Rbitnet can replay a sequence of GPU operations for each new token. It checks memory before capturing a new graph.</span>
         </li>
         <li>
-          <span class="news-k">Block prefill</span>
-          <span>CUDA block prefill for Llama, Qwen, GPT-OSS, and GLM, plus paged KV so a 16&nbsp;GiB GPU can hold more than one Llama request.</span>
+          <span class="news-k">Manual control</span>
+          <span>INT8 can change generated text. Set <code>RBITNET_QWEN4_CUDA_AUTO=0</code> to restore the previous defaults.</span>
         </li>
       </ul>
       <p class="section-more mono">
         <a href="docs/page.html?doc=changelog">Changelog</a>
         ·
-        <a href="docs/page.html?doc=advanced-guide">How to enable it</a>
+        <a href="docs/page.html?doc=windows-cuda">Windows CUDA guide</a> · <a href="https://github.com/azerothl/Rbitnet/releases/tag/v0.3.3">Download v0.3.3</a>
       </p>
     </section>
 
@@ -127,9 +126,10 @@
             <tr><td>OpenAI-shaped HTTP + limits + auth + metrics</td><td><span class="pill pill-done">Done</span></td></tr>
             <tr><td>CI / release binaries on tag</td><td><span class="pill pill-done">Done</span></td></tr>
             <tr><td>GGUF Llama forward + tokenizer + BitNet native path</td><td><span class="pill pill-done">Done</span></td></tr>
+            <tr><td>Qwen4 35B A3B hybrid CUDA tuning</td><td><span class="pill pill-def">Automatic</span></td></tr>
             <tr><td>CUDA Llama fused prefill and decode</td><td><span class="pill pill-opt">Opt-in, 0.2.0</span></td></tr>
             <tr><td>Llama / Qwen RAM and SSD prefix restore</td><td><span class="pill pill-opt">Opt-in, 0.2.0</span></td></tr>
-            <tr><td>Qwen, GPT-OSS, GLM shared multi-request forward</td><td><span class="pill pill-def">Not in 0.2.0</span></td></tr>
+            <tr><td>Qwen, GPT-OSS, GLM shared multi-request forward</td><td><span class="pill pill-def">Unavailable</span></td></tr>
             <tr><td>Full production-ready claim</td><td><span class="pill pill-open">Not claimed</span></td></tr>
           </tbody>
         </table>
@@ -143,7 +143,7 @@
       <h2>Roadmap focus</h2>
       <p class="section-lede">
         CPU remains the default when no NVIDIA GPU is present.
-        0.2.0 closed the Llama CUDA serving slice. The next work is the same idea on Qwen and MoE models.
+        Qwen4 prompt batching accelerates one request at a time.
       </p>
       <ul class="roadmap-list">
         <li>

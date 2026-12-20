@@ -1,5 +1,7 @@
 # Get started in 5 minutes
 
+For Qwen4 35B A3B on Windows, use the [CUDA archive](WINDOWS_CUDA.md) and set `RBITNET_BACKEND=hybrid`. Version 0.3.3 selects the GPU settings automatically.
+
 English quickstart for a local OpenAI-shaped server. French secondary guide: [DEMARRAGE_5MIN.md](DEMARRAGE_5MIN.md).
 
 For the full runtime guide see [USAGE.md](USAGE.md). Env index: [ENV_REFERENCE.md](ENV_REFERENCE.md).

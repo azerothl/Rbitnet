@@ -1,34 +1,36 @@
-# Démarrage en 5 minutes (Rbitnet)
+# DÃ©marrage en 5 minutes (Rbitnet)
 
-> Guide **secondaire** en français. La doc et le site sont en **anglais** par défaut :
-> [GET_STARTED.md](GET_STARTED.md) · [site docs](../website/docs/).
+Pour Qwen4 35B A3B sous Windows, utilisez [lâ€™archive CUDA](WINDOWS_CUDA.md) avec `RBITNET_BACKEND=hybrid`. Depuis la v0.3.3, le moteur adapte les rÃ©glages au GPU et Ã  la mÃ©moire disponible. Pour conserver les anciens rÃ©glages, utilisez `RBITNET_QWEN4_CUDA_AUTO=0`.
 
-Ce guide s’adresse aux personnes qui veulent **un serveur local** type OpenAI, sans lire tout
+> Guide **secondaire** en franÃ§ais. La doc et le site sont en **anglais** par dÃ©faut :
+> [GET_STARTED.md](GET_STARTED.md) Â· [site docs](../website/docs/).
+
+Ce guide sâ€™adresse aux personnes qui veulent **un serveur local** type OpenAI, sans lire tout
 `ENV_REFERENCE.md` au premier lancement.
 
-## Prérequis
+## PrÃ©requis
 
-- **Windows, Linux ou macOS** avec ~4 Go de RAM libres pour un petit modèle quantifié (Q4_K_M).
-- Un dossier disque pour les poids (≈700 Mo–1,5 Go pour TinyLlama Q4_K_M selon la source).
+- **Windows, Linux ou macOS** avec ~4 Go de RAM libres pour un petit modÃ¨le quantifiÃ© (Q4_K_M).
+- Un dossier disque pour les poids (â‰ˆ700 Moâ€“1,5 Go pour TinyLlama Q4_K_M selon la source).
 
-## Étapes
+## Ã‰tapes
 
 1. **Installer** le CLI et le serveur depuis une [release GitHub](https://github.com/azerothl/Rbitnet/releases)
-   ou depuis les binaires que vous avez compilés (`rbitnet`, `rbitnet-server`).
+   ou depuis les binaires que vous avez compilÃ©s (`rbitnet`, `rbitnet-server`).
 
-2. **Télécharger un modèle** recommandé pour débuter :
+2. **TÃ©lÃ©charger un modÃ¨le** recommandÃ© pour dÃ©buter :
 
    ```bash
    rbitnet models install tinyllama-1.1b-chat-q4-k-m --dir ./models
    ```
 
-3. **Écrire `rbitnet.toml`** avec les chemins résolus (évite de répéter les variables d’environnement) :
+3. **Ã‰crire `rbitnet.toml`** avec les chemins rÃ©solus (Ã©vite de rÃ©pÃ©ter les variables dâ€™environnement) :
 
    ```bash
    rbitnet up tinyllama-1.1b-chat-q4-k-m --dir ./models
    ```
 
-   Sous PowerShell, vous pouvez aussi utiliser `rbitnet quickstart … --write-config`.
+   Sous PowerShell, vous pouvez aussi utiliser `rbitnet quickstart â€¦ --write-config`.
 
 4. **Lancer le serveur** :
 
@@ -36,7 +38,7 @@ Ce guide s’adresse aux personnes qui veulent **un serveur local** type OpenAI,
    rbitnet serve
    ```
 
-   Interface web locale : URL affichée au démarrage (`/ui`).
+   Interface web locale : URL affichÃ©e au dÃ©marrage (`/ui`).
 
 5. **Tester sans GPU ni GGUF** (stub HTTP) :
 
@@ -44,18 +46,18 @@ Ce guide s’adresse aux personnes qui veulent **un serveur local** type OpenAI,
    RBITNET_STUB=1 rbitnet serve
    ```
 
-## Attentes réalistes
+## Attentes rÃ©alistes
 
-- L’inférence **CPU pure** est lente sur les grands modèles ; TinyLlama reste raisonnable pour un test.
-- Les modèles du catalogue exposent **`golden_tier`** dans `data/compatible_models.json` :
-  `verified_golden` lorsqu’une preuve de parité (golden llama.cpp) est tenue à jour ;
+- Lâ€™infÃ©rence **CPU pure** est lente sur les grands modÃ¨les ; TinyLlama reste raisonnable pour un test.
+- Les modÃ¨les du catalogue exposent **`golden_tier`** dans `data/compatible_models.json` :
+  `verified_golden` lorsquâ€™une preuve de paritÃ© (golden llama.cpp) est tenue Ã  jour ;
   `best_effort` sinon (charge utile toujours Llama-compatible, sans golden obligatoire).
   Voir `docs/GOLDEN_TESTS.md`.
 
-## Dépannage express
+## DÃ©pannage express
 
-- **« tokenizer missing »** : placez `tokenizer.json` à côté du `.gguf` ou définissez `RBITNET_TOKENIZER`.
-- **« model not loaded »** : vérifiez `model = "…"` dans `rbitnet.toml` ou `RBITNET_MODEL`.
-- **Mémoire** : réduisez la taille du modèle (quantization plus petite) ou fermez les autres applications.
+- **Â« tokenizer missing Â»** : placez `tokenizer.json` Ã  cÃ´tÃ© du `.gguf` ou dÃ©finissez `RBITNET_TOKENIZER`.
+- **Â« model not loaded Â»** : vÃ©rifiez `model = "â€¦"` dans `rbitnet.toml` ou `RBITNET_MODEL`.
+- **MÃ©moire** : rÃ©duisez la taille du modÃ¨le (quantization plus petite) ou fermez les autres applications.
 
 Pour les limites produit connues : `docs/LIMITATIONS.md`.

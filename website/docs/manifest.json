@@ -7,7 +7,7 @@
       "items": [
         { "slug": "user-guide", "title": "User guide", "blurb": "Install, download a model, and chat. No GPU required." },
         { "slug": "advanced-guide", "title": "Advanced guide", "blurb": "CUDA, concurrent requests, prompt restore, metrics, deployment." },
-        { "slug": "changelog", "title": "Changelog", "blurb": "What landed in 0.2.0." }
+        { "slug": "changelog", "title": "Changelog", "blurb": "Changes through v0.3.3." }
       ]
     },
     {
@@ -27,6 +27,7 @@
     {
       "title": "Reference",
       "items": [
+        { "slug": "windows-cuda", "title": "Windows CUDA", "blurb": "Install the NVIDIA archive and tune Qwen4 35B A3B." },
         { "slug": "env-reference", "title": "Env reference", "blurb": "All RBITNET_* variables in one place." },
         { "slug": "akasha-infer", "title": "Akasha Infer contract", "blurb": "Frozen /v1 + /metrics surface." },
         { "slug": "deployment", "title": "Deployment", "blurb": "Docker, systemd, reverse proxy." },

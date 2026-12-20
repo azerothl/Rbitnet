@@ -20,7 +20,7 @@ irm https://raw.githubusercontent.com/azerothl/Rbitnet/main/scripts/install.ps1 
 
 The installer downloads the latest release. Rust and a git checkout are not required. Open a new terminal after it finishes.
 
-You can also download `rbitnet.exe` and `rbitnet-server.exe` from the [GitHub releases](https://github.com/azerothl/Rbitnet/releases) page (tag `v0.2.0` and later).
+You can also download `rbitnet.exe` and `rbitnet-server.exe` from the [GitHub releases](https://github.com/azerothl/Rbitnet/releases) page. For NVIDIA acceleration, follow the [Windows CUDA guide](WINDOWS_CUDA.md).
 
 Check that the program is on your PATH:
 

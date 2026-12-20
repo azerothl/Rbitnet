@@ -1,5 +1,7 @@
 # Get started in 5 minutes
 
+For Qwen4 35B A3B on Windows, use the [CUDA archive](WINDOWS_CUDA.md) and set `RBITNET_BACKEND=hybrid`. Version 0.3.3 selects the GPU settings automatically.
+
 English quickstart for a local OpenAI-shaped server. French secondary guide: [DEMARRAGE_5MIN.md](DEMARRAGE_5MIN.md).
 
 For the full runtime guide see [USAGE.md](USAGE.md). Env index: [ENV_REFERENCE.md](ENV_REFERENCE.md).
@@ -7,7 +9,7 @@ For the full runtime guide see [USAGE.md](USAGE.md). Env index: [ENV_REFERENCE.m
 ## Prerequisites
 
 - Windows, Linux, or macOS with ~4 GB free RAM for a small quantized model (Q4_K_M)
-- Disk space for weights (~700 MB–1.5 GB for TinyLlama Q4_K_M depending on source)
+- Disk space for weights (~700 MBâ€“1.5 GB for TinyLlama Q4_K_M depending on source)
 
 ## Steps
 
@@ -25,19 +27,19 @@ For the full runtime guide see [USAGE.md](USAGE.md). Env index: [ENV_REFERENCE.m
 
    The installer downloads the latest release. Rust and a git checkout are not required. Open a new terminal after it finishes.
 
-2. **Download** a starter model:
+2. **Download** a starter model (stable tag or catalog id):
 
    ```bash
-   rbitnet models install tinyllama-1.1b-chat-q4-k-m --dir ./models
+   rbitnet models install tinyllama:q4 --dir ./models
    ```
 
 3. **Write `rbitnet.toml`** with resolved paths:
 
    ```bash
-   rbitnet up tinyllama-1.1b-chat-q4-k-m --dir ./models
+   rbitnet up tinyllama:q4 --dir ./models
    ```
 
-   Or: `rbitnet quickstart … --write-config`.
+   Or: `rbitnet quickstart tinyllama:q4 --write-config`. Tags also include `bitnet:2b` (see `data/compatible_models.json`).
 
 4. **Serve**:
 
@@ -51,8 +53,10 @@ For the full runtime guide see [USAGE.md](USAGE.md). Env index: [ENV_REFERENCE.m
 
    ```bash
    RBITNET_STUB=1 rbitnet serve
+   ./scripts/smoke_openai.sh
    ```
 
+â‰¤3 commands for a reference model: `install` â†’ `up` â†’ `serve` (or `up` alone then `serve`).
 ## Realistic expectations
 
 - Pure **CPU** inference is slow on large models; TinyLlama is fine for a first run.
@@ -63,7 +67,7 @@ For the full runtime guide see [USAGE.md](USAGE.md). Env index: [ENV_REFERENCE.m
 | Symptom | Fix |
 |---------|-----|
 | tokenizer missing | Put `tokenizer.json` next to the `.gguf` or set `RBITNET_TOKENIZER` |
-| model not loaded | Check `model = "…"` in `rbitnet.toml` or `RBITNET_MODEL` |
+| model not loaded | Check `model = "â€¦"` in `rbitnet.toml` or `RBITNET_MODEL` |
 | out of memory | Smaller quant, or close other apps |
 
 Known product limits: [LIMITATIONS.md](LIMITATIONS.md).

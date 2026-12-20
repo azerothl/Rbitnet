@@ -6,6 +6,7 @@ const SITE_DOCS = new Set([
   "training-and-compatibility",
   "unsloth-to-rbitnet",
   "integrations",
+  "windows-cuda",
   "env-reference",
   "limitations",
   "bitnet-native",
@@ -46,6 +47,7 @@ const SLUG_ALIASES = {
   "STATUS_AND_ROADMAP.md": "status-and-roadmap",
   "NATIVE_FIRST.md": "native-first",
   "INTEGRATIONS.md": "integrations",
+  "WINDOWS_CUDA.md": "windows-cuda",
   "ENV_REFERENCE.md": "env-reference",
   "LIMITATIONS.md": "limitations",
   "BITNET_NATIVE.md": "bitnet-native",
@@ -68,6 +70,7 @@ function normalizeSlug(raw) {
 const DOC_LABELS = {
   "user-guide": "user guide",
   "advanced-guide": "advanced guide",
+  "windows-cuda": "Windows CUDA",
   "env-reference": "environment reference",
   "get-started": "get started",
   "usage": "usage",

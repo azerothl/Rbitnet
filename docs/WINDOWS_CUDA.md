@@ -112,4 +112,4 @@ $env:RBITNET_QWEN4_CUDA_PREFILL_GRAPHS = '0'
 This enables graph replay for generation. The measured configuration leaves
 prefill graphs and additional load-time IQ storage disabled. Reduce the chunk
 size to 256 or 128 if GPU memory is tight. See the
-[benchmark report](benchmarks/2026-12-18-qwen4-prepack-vector/README.md).
+[benchmark report](https://github.com/azerothl/Rbitnet/blob/v0.3.3/docs/benchmarks/2026-12-18-qwen4-prepack-vector/README.md).
