@@ -2,6 +2,18 @@
 
 Single index for **`rbitnet-server`** / **`rbitnet serve`** and **`bitnet-core`** tuning. Defaults apply when a variable is unset unless noted.
 
+## Qwen4 hybrid CUDA (v0.3.3)
+
+| Variable | Default | Effect |
+| --- | --- | --- |
+| `RBITNET_QWEN4_CUDA_AUTO` | 1 | Set to 0 for the previous defaults. Explicit tuning still applies. |
+| `RBITNET_QWEN4_CUDA_CHUNK_TOKENS` | Automatic | Override the prompt batch size. Eligible resident models support up to 512 tokens. |
+| `RBITNET_QWEN4_CUDA_GRAPHS` | Automatic | Set to 0 to disable decode graphs or 1 to request capture. |
+| `RBITNET_QWEN4_CUDA_PREFILL_GRAPHS` | 0 | Separate experimental prompt graph option. |
+
+Automatic INT8 MMA can change output as free memory varies between requests.
+See the [Qwen4 GPU requirements and VRAM thresholds](https://github.com/azerothl/Rbitnet/blob/v0.3.3/docs/WINDOWS_CUDA.md#qwen4-35b-a3b).
+
 ## HTTP server (`bitnet-server`)
 
 | Variable | Type | Default | Notes |

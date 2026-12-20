@@ -6,6 +6,12 @@
 
 Native Rust **GGUF inference** for Llama-family, BitNet, Qwen, Mixtral, GPT-OSS, GLM-4.7-Flash and Spark-X2.5 models, plus an **OpenAI-compatible HTTP server** for [Akasha](https://github.com/loicpeaudecerf/Akasha) (`BitNetProvider`). Support depends on the exact architecture, tensor layout and backend; see the [architecture matrix](docs/ARCHITECTURE_GGUF_MATRIX.md) and [known limits](docs/LIMITATIONS.md).
 
+## [Rbitnet v0.3.3](https://github.com/azerothl/Rbitnet/releases/tag/v0.3.3)
+
+For **Qwen4 35B A3B**, the hybrid backend now selects INT8 Tensor Core prefill and CUDA Graphs for generation automatically on eligible NVIDIA GPUs. On Windows, extract the [CUDA archive](https://github.com/azerothl/Rbitnet/releases/download/v0.3.3/rbitnet-server-v0.3.3-windows-x86_64-cuda.zip) with its `cuda` folder intact. Set `RBITNET_BACKEND=hybrid` and leave Qwen4 tuning variables unset.
+
+Quantization can change generated text. Set `RBITNET_QWEN4_CUDA_AUTO=0` to restore the previous defaults. [GPU requirements and settings](docs/WINDOWS_CUDA.md#qwen4-35b-a3b) · [RTX 4080 SUPER measurements](docs/benchmarks/2026-12-18-qwen4-auto/README.md)
+
 ## Where Rbitnet fits
 
 Train with [Unsloth](https://unsloth.ai/docs), [TRL](https://huggingface.co/docs/trl/sft_trainer), or Hugging Face, export a supported GGUF, then serve it with Rbitnet. Native paths cover Llama-family, BitNet, dense Qwen3 and Qwen3.5, Mixtral, GPT-OSS, GLM-4.7-Flash and Spark-X2.5 exports. Real-model validation and backend coverage vary by family; consult the [architecture matrix](docs/ARCHITECTURE_GGUF_MATRIX.md) and [documented limits](docs/LIMITATIONS.md) before choosing a checkpoint. Serving needs no Python, PyTorch or llama.cpp inference engine.
@@ -64,7 +70,7 @@ irm https://raw.githubusercontent.com/azerothl/Rbitnet/main/scripts/install.ps1 
 Binaries and `compatible_models.json` go in `%LOCALAPPDATA%\Rbitnet`, which is added to the user PATH. Open a new terminal, then `rbitnet --version`.
 
 ```powershell
-.\scripts\install.ps1 -Version 0.2.0
+.\scripts\install.ps1 -Version 0.3.3
 .\scripts\install.ps1 -Uninstall
 ```
 
@@ -79,7 +85,7 @@ curl -fsSL https://raw.githubusercontent.com/azerothl/Rbitnet/main/scripts/insta
 Binaries and `compatible_models.json` go in `~/.local/share/rbitnet`. The script appends that directory to `PATH` in `~/.profile`, `~/.bashrc` and `~/.zprofile`. Open a new terminal, then `rbitnet --version`.
 
 ```bash
-./scripts/install.sh --version 0.2.0
+./scripts/install.sh --version 0.3.3
 ./scripts/install.sh --uninstall
 ```
 

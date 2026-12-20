@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.3] - 2026-12-20
+
+### Changed
+
+- Qwen4 35B A3B hybrid CUDA inference now selects INT8 MMA prompt batches and decode graphs automatically on eligible GPUs. Free VRAM determines the batch size. Quantization can change generated text. Set `RBITNET_QWEN4_CUDA_AUTO=0` to restore the previous defaults. See the [CUDA guide](https://github.com/azerothl/Rbitnet/blob/v0.3.3/docs/WINDOWS_CUDA.md) and [benchmark](https://github.com/azerothl/Rbitnet/tree/v0.3.3/docs/benchmarks/2026-12-18-qwen4-auto).
+
 ## [0.3.2] - 2026-12-18
 
 ### Changed

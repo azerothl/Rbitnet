@@ -55,13 +55,13 @@ and the [NVIDIA CUDA license](https://docs.nvidia.com/cuda/eula/index.html).
 
 ## Qwen4 35B A3B
 
-### Automatic profile (after v0.3.2)
+### Automatic profile (v0.3.3)
 
 Use the hybrid backend with a matching server and native CUDA library.
 Leave Qwen4 tuning variables unset. For the 40-layer, width-2048 model with
 device PLE and all expert layers resident, the server checks the compiled
 SM80+ kernel image and available device memory once per batched prompt.
-These initial thresholds were tested on a 16 GB RTX 4080 SUPER.
+Hardware testing covered a 16 GB RTX 4080 SUPER. The 128-token MMA tier has only been checked at the threshold boundaries.
 
 | Free VRAM | Automatic prefill |
 | --- | --- |
@@ -85,7 +85,7 @@ remain opt-in. Set `RBITNET_QWEN4_TRACE_CHUNKS=1` and
 
 ### Manual profile
 
-For v0.3.2, open PowerShell in the extracted CUDA archive and set
+To pin the settings used in v0.3.2, open PowerShell in the extracted CUDA archive and set
 `RBITNET_MODEL` to the first GGUF shard and `RBITNET_TOKENIZER` to tokenizer.json.
 The following optional profile was tested on a 16 GB RTX 4080 SUPER with
 UD-IQ2_XXS. Quantizing activations can change generated text. Start a fresh
